@@ -20,7 +20,23 @@ const { siniflandir, ayarYukle, AYLAR, normalize } = require('../whatsapp-duzenl
 
 const AYAR_YOLU = path.join(__dirname, 'bot-ayar.json');
 const OTURUM = path.join(__dirname, 'oturum');
-const KATEGORI_AYAR = ayarYukle(path.join(__dirname, '..', 'whatsapp-duzenle', 'kategoriler.json'));
+const KATEGORI_YOLU = path.join(__dirname, '..', 'whatsapp-duzenle', 'kategoriler.json');
+
+// Kategori/mağaza ayarını CANLI oku: dosya değişince bot'u yeniden başlatmaya gerek yok.
+let _katOnbellek = null, _katZaman = 0;
+function kategoriAyar() {
+  try {
+    const mt = fs.statSync(KATEGORI_YOLU).mtimeMs;
+    if (!_katOnbellek || mt !== _katZaman) {
+      _katOnbellek = ayarYukle(KATEGORI_YOLU);
+      if (_katZaman) log('· kategoriler.json yenilendi (yeni mağaza/kategoriler devrede)');
+      _katZaman = mt;
+    }
+  } catch (e) {
+    if (!_katOnbellek) throw e;   // ilk okumada hata varsa çık
+  }
+  return _katOnbellek;
+}
 
 function botAyar() {
   if (!fs.existsSync(AYAR_YOLU)) {
@@ -213,7 +229,7 @@ async function mesajIsle(sock, m) {
   // Sadece metin → bağlam olarak sakla (sonraki açıklamasız fotolar bunu kullansın)
   if (!resim && !video && !belge) {
     if (metin) {
-      const s = siniflandir(metin, KATEGORI_AYAR);
+      const s = siniflandir(metin, kategoriAyar());
       if (s.kategori || s.lokasyon) {
         const onceki = baglam.get(jid) || {};
         baglam.set(jid, {
@@ -228,12 +244,13 @@ async function mesajIsle(sock, m) {
   }
 
   // Medya: sınıflandır (kendi açıklaması yoksa gruptaki son bağlamdan devral)
-  const kendi = siniflandir(aciklama, KATEGORI_AYAR);
+  const KAT = kategoriAyar();
+  const kendi = siniflandir(aciklama, KAT);
   const b = baglam.get(jid);
   const bGecerli = b && (Date.now() - b.zaman) < BAGLAM_OMRU;
-  const kategori = kendi.kategori || (bGecerli ? b.kategori : null) || KATEGORI_AYAR.varsayilan_kategori || 'Diğer';
+  const kategori = kendi.kategori || (bGecerli ? b.kategori : null) || KAT.varsayilan_kategori || 'Diğer';
   // Mağaza belirlenemezse de yapı bozulmasın: AY / MAĞAZA / KATEGORİ
-  const lokasyon = kendi.lokasyon || (bGecerli ? b.lokasyon : null) || KATEGORI_AYAR.varsayilan_lokasyon || null;
+  const lokasyon = kendi.lokasyon || (bGecerli ? b.lokasyon : null) || KAT.varsayilan_lokasyon || null;
   if (kendi.kategori || kendi.lokasyon) {
     baglam.set(jid, { kategori, lokasyon, zaman: Date.now() });
   }
