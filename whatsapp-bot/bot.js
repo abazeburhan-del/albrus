@@ -232,7 +232,8 @@ async function mesajIsle(sock, m) {
   const b = baglam.get(jid);
   const bGecerli = b && (Date.now() - b.zaman) < BAGLAM_OMRU;
   const kategori = kendi.kategori || (bGecerli ? b.kategori : null) || KATEGORI_AYAR.varsayilan_kategori || 'Diğer';
-  const lokasyon = kendi.lokasyon || (bGecerli ? b.lokasyon : null);
+  // Mağaza belirlenemezse de yapı bozulmasın: AY / MAĞAZA / KATEGORİ
+  const lokasyon = kendi.lokasyon || (bGecerli ? b.lokasyon : null) || KATEGORI_AYAR.varsayilan_lokasyon || null;
   if (kendi.kategori || kendi.lokasyon) {
     baglam.set(jid, { kategori, lokasyon, zaman: Date.now() });
   }
