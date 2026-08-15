@@ -1,23 +1,31 @@
 {
-  "_aciklama": "Açıklamadaki (caption) anahtar kelimeye göre klasörleme. Kendi işlerine göre düzenle.",
+  "_aciklama": "Mesaj açıklamasındaki anahtar kelimeye göre klasörleme. Yapı: <AY YIL> BAKIM / <MAĞAZA> / <KATEGORİ>. En SPESİFİK eşleşme kazanır (ör. 'duhok family mall' -> DUHOK FAMILY MALL).",
   "kategoriler": [
-    { "klasor": "Mobilya",           "anahtarlar": ["mobilya", "mobiliya", "furniture"] },
-    { "klasor": "Spot Tamiri",       "anahtarlar": ["spot"] },
-    { "klasor": "Boya",              "anahtarlar": ["boya", "boyama", "paint"] },
-    { "klasor": "Elektrik Tesisatı", "anahtarlar": ["elektrik", "priz", "aydınlatma", "aydinlatma", "kablo", "pano"] },
-    { "klasor": "Mekanik",           "anahtarlar": ["mekanik", "klima", "fan coil", "fancoil", "pissu", "su kaç", "su kac", "tesisat", "havalandırma", "havalandirma"] },
-    { "klasor": "Yangın",            "anahtarlar": ["yangın", "yangin", "sprinkler", "duman"] },
-    { "klasor": "Tutanaklar",        "anahtarlar": ["tutanak", "form", "rapor", "imza", "teslim"] }
+    { "klasor": "ELEKTRİK TESİSATI", "anahtarlar": ["elektrik tesisat", "elektrik", "priz", "aydınlatma", "aydinlatma", "kablo", "armatür", "armatur"] },
+    { "klasor": "SPOT",              "anahtarlar": ["spot"] },
+    { "klasor": "PANO",              "anahtarlar": ["pano", "sigorta", "şalter", "salter"] },
+    { "klasor": "UPS",               "anahtarlar": ["ups", "akü", "aku", "jeneratör", "jenerator"] },
+    { "klasor": "FCU",               "anahtarlar": ["fcu", "fan coil", "fancoil", "klima", "havalandırma", "havalandirma", "iklimlendirme"] },
+    { "klasor": "KAPI",              "anahtarlar": ["kapı", "kapi", "door", "otomatik kapı", "cam kapı"] },
+    { "klasor": "MOBİLYA",           "anahtarlar": ["mobilya", "mobiliya", "raf", "stand", "furniture"] },
+    { "klasor": "BOYA",              "anahtarlar": ["boya", "boyama", "paint"] },
+    { "klasor": "TAMİRAT",           "anahtarlar": ["tamirat", "tamir", "onarım", "onarim", "tadilat", "arıza", "ariza"], "zayif": true },
+    { "klasor": "SU TESİSATI",       "anahtarlar": ["su kaçak", "su kacak", "pissu", "lavabo", "tuvalet", "wc", "su tesisat"] },
+    { "klasor": "YANGIN",            "anahtarlar": ["yangın", "yangin", "sprinkler", "duman", "algılama", "algilama"] },
+    { "klasor": "TUTANAKLAR",        "anahtarlar": ["tutanak", "form", "rapor", "imza", "teslim"] }
   ],
   "lokasyonlar": [
-    { "klasor": "DUHOK MALL",   "anahtarlar": ["duhok"] },
-    { "klasor": "FAMILY MALL",  "anahtarlar": ["family"] },
-    { "klasor": "MAJIDI MALL",  "anahtarlar": ["majidi", "majıdı", "majidi mall"] },
-    { "klasor": "GULAN MALL",   "anahtarlar": ["gulan"] }
+    { "klasor": "DUHOK FAMILY MALL",  "anahtarlar": ["duhok family", "dohuk family", "duhok famıly"] },
+    { "klasor": "ERBİL FAMILY MALL",  "anahtarlar": ["erbil family", "erbıl family", "hewler family"] },
+    { "klasor": "GULAN MALL",         "anahtarlar": ["gulan"] },
+    { "klasor": "MAJIDI MALL",        "anahtarlar": ["majidi", "majıdı", "mecidi"] },
+    { "klasor": "PARK MALL",          "anahtarlar": ["park mall"] },
+    { "klasor": "DUHOK MALL",         "anahtarlar": ["duhok", "dohuk"] },
+    { "klasor": "FAMILY MALL",        "anahtarlar": ["family mall", "famıly mall"] }
   ],
-  "varsayilan_kategori": "Diğer",
+  "varsayilan_kategori": "DİĞER",
   "belge_uzantilari": [".pdf", ".doc", ".docx", ".xls", ".xlsx"],
   "resim_uzantilari": [".jpg", ".jpeg", ".png", ".webp", ".heic"],
   "video_uzantilari": [".mp4", ".mov", ".3gp", ".avi", ".mkv"],
-  "_not": "Sesli mesajlar (.opus/.m4a) alınmaz — istenirse buraya ses_uzantilari eklenebilir."
+  "_not": "Sesli mesajlar (.opus/.m4a) alınmaz. Yeni mağaza/kategori eklemek için listeye satır ekle."
 }
