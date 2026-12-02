@@ -152,6 +152,7 @@
     .overlay.open { display: flex; }
     .modal { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 24px; width: 500px; max-width: 92vw; max-height: 90vh; overflow-y: auto; }
     .modal-wide { width: 700px; }
+    .modal-xwide { width: 1040px; }
     .modal-title { font-size: 17px; font-weight: 700; margin-bottom: 18px; }
     .fg { margin-bottom: 13px; }
     .fg label { display: block; font-size: 12px; color: var(--dim); font-weight: 500; margin-bottom: 5px; }
@@ -2035,14 +2036,14 @@
 
 <!-- Fatura Modal -->
 <div class="overlay" id="m-fatura">
-  <div class="modal modal-wide">
+  <div class="modal modal-xwide">
     <div class="modal-title" id="m-fatura-title">Satış Faturası</div>
     <input type="hidden" id="ft-tur">
     <input type="hidden" id="ft-belge-turu" value="fatura">
     <div class="row3">
       <div class="fg"><label>Fatura No</label><input type="text" id="ft-no"></div>
-      <div class="fg"><label>Tarih</label><input type="text" id="ft-tarih" placeholder="2026-06-08" maxlength="10" oninput="onTarihInput(this)"></div>
-      <div class="fg"><label>Vade (opsiyonel)</label><input type="text" id="ft-vade" placeholder="2026-07-08" maxlength="10" oninput="onTarihInput(this)"></div>
+      <div class="fg"><label>Tarih (gün.ay.yıl)</label><input type="text" id="ft-tarih" placeholder="08.06.2026" maxlength="10" oninput="onTarihInputGun(this)"></div>
+      <div class="fg"><label>Vade (opsiyonel)</label><input type="text" id="ft-vade" placeholder="08.07.2026" maxlength="10" oninput="onTarihInputGun(this)"></div>
     </div>
     <div class="row2">
       <div class="fg">
@@ -2185,6 +2186,26 @@ function onTarihInput(el) {
   el.value = v.slice(0, 10);
 }
 
+// Gün.Ay.Yıl giriş maskesi (gösterim); veritabanı yine ISO yyyy-mm-dd saklar
+function onTarihInputGun(el) {
+  let v = el.value.replace(/\D/g, '');
+  if (v.length > 2) v = v.slice(0, 2) + '.' + v.slice(2);
+  if (v.length > 5) v = v.slice(0, 5) + '.' + v.slice(5);
+  el.value = v.slice(0, 10);
+}
+function isoToGun(iso) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(iso || '').trim());
+  return m ? `${m[3]}.${m[2]}.${m[1]}` : (iso || '');
+}
+function gunToIso(g) {
+  const s = String(g || '').trim();
+  if (!s) return '';
+  let m = /^(\d{1,2})\.(\d{1,2})\.(\d{4})$/.exec(s);
+  if (m) return `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`;
+  m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s);     // zaten ISO ise dokunma
+  return m ? s : s;
+}
+
 function fmtTutar(n) {
   return n.toString().replace(/\B(?=(\d{3})+(?!\d))/g, '.');
 }
@@ -2235,11 +2256,23 @@ function ceviriOffline(tr){
   }
   return { t: s.trim(), tam: false, degisti };
 }
+// Zorunlu tercihler: kaynak Türkçe'de 'tr' geçiyorsa, İngilizce çıktıda 'alt' kelimeler 'en' yapılır
+const CEVIRI_ZORUNLU = [
+  { tr: /\bbedel/i, en: 'Cost', alt: /\b(fee|price|value|charge|cost)\b/gi },
+];
+function ceviriZorunlu(kaynak, sonuc){
+  let s = sonuc;
+  for (const z of CEVIRI_ZORUNLU){ if (z.tr.test(kaynak)) s = s.replace(z.alt, z.en); }
+  return s;
+}
 async function ceviriHibrit(tr){
   const off = ceviriOffline(tr);
-  if (off.tam) return off.t;               // bilinen ifade → çevrimdışı (gizli, anında)
-  try { const on = await inv('ceviri:online', tr); if (on) return on; } catch(_){}
-  return off.t;                            // internet yoksa kısmi çevrimdışı
+  let sonuc = off.tam ? off.t : null;      // bilinen ifade → çevrimdışı (gizli, anında)
+  if (sonuc === null){
+    try { const on = await inv('ceviri:online', tr); if (on) sonuc = on; } catch(_){}
+    if (sonuc === null) sonuc = off.t;     // internet yoksa kısmi çevrimdışı
+  }
+  return ceviriZorunlu(tr, sonuc);
 }
 function ceviriNot(msg){
   let n = document.getElementById('_ceviri_not');
@@ -4477,9 +4510,9 @@ function renderFaturaKalemler() {
             <td style="padding:5px 6px">
               <div style="display:flex;align-items:center;gap:4px">
                 <input id="fk-aciklama-${i}" type="text" value="${k.aciklama}"
-                  oninput="updateFaturaToplam()"
+                  oninput="updateFaturaToplam();this.title=this.value" title="${k.aciklama}"
                   placeholder="Product / Service (Türkçe yaz → F9)"
-                  style="flex:1;background:transparent;border:none;color:var(--text);padding:5px 4px;font-size:13px;font-family:inherit;outline:none">
+                  style="flex:1;min-width:0;background:transparent;border:none;color:var(--text);padding:5px 4px;font-size:13px;font-family:inherit;outline:none">
                 <button type="button" onclick="cevirInput('fk-aciklama-${i}')" title="Türkçe → İngilizce (F9)"
                   style="flex-shrink:0;padding:2px 7px;font-size:10px;cursor:pointer;border:1px solid var(--border,#ccc);border-radius:4px;background:var(--surface,#f3f3f3);color:var(--text)">⇄EN</button>
               </div>
@@ -4611,7 +4644,7 @@ async function openFaturaEkle(tur, belge_turu = 'fatura') {
   const turLabel = tur === 'satis' ? 'Satış' : 'Alış';
   document.getElementById('m-fatura-title').textContent =
     teklif ? `${turLabel} Teklifi` : irsaliye ? `${turLabel} (Faturasız İrsaliye)` : `${turLabel} Faturası`;
-  document.getElementById('ft-tarih').value = today();
+  document.getElementById('ft-tarih').value = isoToGun(today());
   document.getElementById('ft-vade').value = '';
   document.getElementById('ft-aciklama').value = '';
   document.getElementById('ft-indirim').value = '';
@@ -4646,8 +4679,8 @@ async function openFaturaDuzenle(id) {
   document.getElementById('ft-tur').value = f.tur;
   document.getElementById('m-fatura-title').textContent = f.tur === 'satis' ? 'Satış Faturası — Düzenle' : 'Alış Faturası — Düzenle';
   document.getElementById('ft-no').value = f.fatura_no;
-  document.getElementById('ft-tarih').value = f.tarih;
-  document.getElementById('ft-vade').value = f.vade || '';
+  document.getElementById('ft-tarih').value = isoToGun(f.tarih);
+  document.getElementById('ft-vade').value = f.vade ? isoToGun(f.vade) : '';
   document.getElementById('ft-belge-turu').value = f.belge_turu || 'fatura';
   document.getElementById('ft-aciklama').value = f.aciklama || '';
   document.getElementById('ft-indirim').value = f.indirim ? fmtTutar(f.indirim) : '';
@@ -4679,10 +4712,10 @@ async function saveFatura() {
   const data = {
     fatura_no:   document.getElementById('ft-no').value,
     tur:         document.getElementById('ft-tur').value,
-    tarih:       document.getElementById('ft-tarih').value,
+    tarih:       gunToIso(document.getElementById('ft-tarih').value),
     cari_id:     document.getElementById('ft-cari').value || null,
     para_birimi: document.getElementById('ft-pb').value,
-    vade:        document.getElementById('ft-vade').value.trim(),
+    vade:        gunToIso(document.getElementById('ft-vade').value.trim()),
     indirim:     parseInt(document.getElementById('ft-indirim').value.replace(/\D/g, '') || '0', 10),
     aciklama:    document.getElementById('ft-aciklama').value,
     belge_turu:  document.getElementById('ft-belge-turu').value || 'fatura',
