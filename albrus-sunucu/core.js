@@ -77,6 +77,20 @@ function cekHareketGeriAl(cs) {
     }
   }
 }
+
+function yazAcilisHareketi(hesap_id, tutar, tarih, aciklama) {
+  run('INSERT INTO banka_hareketleri (hesap_id, tarih, tur, tutar, aciklama, belge_no, kaynak) VALUES (?, ?, ?, ?, ?, ?, ?)',
+    [hesap_id, tarih || new Date().toISOString().split('T')[0],
+     tutar >= 0 ? 'giris' : 'cikis', Math.abs(tutar),
+     aciklama || 'Açılış bakiyesi (önceki yıldan devir)', '', 'acilis']);
+}
+
+function hesapBakiyeHesapla(hesap_id, tarihOncesi) {
+  const kosul = tarihOncesi ? ' AND tarih < ?' : '';
+  const par   = tarihOncesi ? [hesap_id, tarihOncesi] : [hesap_id];
+  return getAll(`SELECT tur, tutar FROM banka_hareketleri WHERE hesap_id = ?${kosul}`, par)
+    .reduce((t, h) => t + (isGiris(h.tur) ? h.tutar : -h.tutar), 0);
+}
   const H = {};
   H["kasalar:getir"] = () =>
   getAll('SELECT * FROM kasalar ORDER BY para_birimi, ad');
@@ -173,7 +187,7 @@ function cekHareketGeriAl(cs) {
     const alan = kasa.para_birimi === 'USD' ? 'bakiye_USD' : 'bakiye_IQD';
     const cari = getOne('SELECT * FROM cariler WHERE id = ?', [fis.cari_id]);
     if (cari) {
-      const delta = cariTur === 'alacak' ? fis.tutar : -fis.tutar;
+      const delta = cariTur === 'alacak' ? -fis.tutar : fis.tutar;
       run(`UPDATE cariler SET ${alan} = ? WHERE id = ?`, [cari[alan] + delta, fis.cari_id]);
     }
   }
@@ -208,7 +222,7 @@ function cekHareketGeriAl(cs) {
     const alan = kasa.para_birimi === 'USD' ? 'bakiye_USD' : 'bakiye_IQD';
     const cari = getOne('SELECT * FROM cariler WHERE id = ?', [fis.cari_id]);
     if (cari) {
-      const cariDelta = isGiris(fis.tur) ? -fis.tutar : fis.tutar;
+      const cariDelta = isGiris(fis.tur) ? fis.tutar : -fis.tutar;
       run(`UPDATE cariler SET ${alan} = ? WHERE id = ?`, [cari[alan] + cariDelta, fis.cari_id]);
     }
     run("DELETE FROM cari_hareketleri WHERE cari_id=? AND tutar=? AND tarih=? AND kaynak='kasa'",
@@ -269,14 +283,44 @@ function cekHareketGeriAl(cs) {
   return true;
 };
   H["banka:hesaplar"] = () =>
-  getAll('SELECT * FROM banka_hesaplari ORDER BY para_birimi, banka_adi');
+  getAll(`
+    SELECT b.*,
+           (SELECT CASE WHEN a.tur = 'cikis' THEN -a.tutar ELSE a.tutar END
+              FROM banka_hareketleri a
+             WHERE a.hesap_id = b.id AND a.kaynak = 'acilis' LIMIT 1) AS acilis,
+           (SELECT a.tarih FROM banka_hareketleri a
+             WHERE a.hesap_id = b.id AND a.kaynak = 'acilis' LIMIT 1) AS acilis_tarih
+    FROM banka_hesaplari b
+    ORDER BY b.para_birimi, b.banka_adi
+  `);
   H["banka:hesap:ekle"] = (_, d) => {
+  const acilis = Number(d.bakiye) || 0;
   const r = insertAndGet('banka_hesaplari',
     'INSERT INTO banka_hesaplari (banka_adi, hesap_no, para_birimi, bakiye) VALUES (?, ?, ?, ?)',
-    [d.banka_adi, d.hesap_no ?? '', d.para_birimi, d.bakiye ?? 0]
+    [d.banka_adi, d.hesap_no ?? '', d.para_birimi, acilis]
   );
+  if (acilis !== 0) yazAcilisHareketi(r.id, acilis, d.acilis_tarih, d.acilis_aciklama);
   saveDb();
-  return r;
+  return getOne('SELECT * FROM banka_hesaplari WHERE id = ?', [r.id]);
+};
+  H["banka:acilis:ayarla"] = (_, d) => {
+  const hesap = getOne('SELECT * FROM banka_hesaplari WHERE id = ?', [Number(d.hesap_id)]);
+  if (!hesap) throw new Error('Banka hesabı bulunamadı');
+
+  run("DELETE FROM banka_hareketleri WHERE hesap_id = ? AND kaynak = 'acilis'", [hesap.id]);
+  const tutar = Number(d.tutar) || 0;
+  if (tutar !== 0) yazAcilisHareketi(hesap.id, tutar, d.tarih, d.aciklama);
+
+  run('UPDATE banka_hesaplari SET bakiye = ? WHERE id = ?', [hesapBakiyeHesapla(hesap.id), hesap.id]);
+  saveDb();
+  return getOne('SELECT * FROM banka_hesaplari WHERE id = ?', [hesap.id]);
+};
+  H["banka:devir"] = (_, d) => {
+  const tarih = d?.tarih;
+  if (!tarih) return d?.hesap_id ? 0 : [];
+  if (d.hesap_id) return hesapBakiyeHesapla(Number(d.hesap_id), tarih);
+  return getAll('SELECT id, banka_adi, para_birimi FROM banka_hesaplari ORDER BY para_birimi, banka_adi')
+    .map(h => ({ ...h, devir: hesapBakiyeHesapla(h.id, tarih) }));
 };
   H["banka:hesap:guncelle"] = (_, d) => {
   run('UPDATE banka_hesaplari SET banka_adi = ?, hesap_no = ?, para_birimi = ? WHERE id = ?',
@@ -285,8 +329,12 @@ function cekHareketGeriAl(cs) {
   return getOne('SELECT * FROM banka_hesaplari WHERE id = ?', [d.id]);
 };
   H["banka:hesap:sil"] = (_, id) => {
-  const hareketSayisi = getOne('SELECT COUNT(*) as n FROM banka_hareketleri WHERE hesap_id = ?', [id]).n;
+  // Açılış/devir hareketi silmeye engel değildir; hesapla birlikte kaldırılır.
+  const hareketSayisi = getOne(
+    "SELECT COUNT(*) as n FROM banka_hareketleri WHERE hesap_id = ? AND COALESCE(kaynak,'') <> 'acilis'",
+    [id]).n;
   if (hareketSayisi > 0) throw new Error('Bu hesapta hareket var, silinemez.');
+  run("DELETE FROM banka_hareketleri WHERE hesap_id = ? AND COALESCE(kaynak,'') = 'acilis'", [id]);
   run('DELETE FROM banka_hesaplari WHERE id = ?', [id]);
   saveDb();
   return true;
@@ -339,7 +387,7 @@ function cekHareketGeriAl(cs) {
     const alan = hesap.para_birimi === 'USD' ? 'bakiye_USD' : 'bakiye_IQD';
     const cari = getOne('SELECT * FROM cariler WHERE id = ?', [fis.cari_id]);
     if (cari) {
-      const delta = cariTur === 'alacak' ? fis.tutar : -fis.tutar;
+      const delta = cariTur === 'alacak' ? -fis.tutar : fis.tutar;
       run(`UPDATE cariler SET ${alan} = ? WHERE id = ?`, [cari[alan] + delta, fis.cari_id]);
     }
   }
@@ -358,7 +406,7 @@ function cekHareketGeriAl(cs) {
     const alan = hesap.para_birimi === 'USD' ? 'bakiye_USD' : 'bakiye_IQD';
     const cari = getOne('SELECT * FROM cariler WHERE id = ?', [fis.cari_id]);
     if (cari) {
-      const cariDelta = isGiris(fis.tur) ? -fis.tutar : fis.tutar;
+      const cariDelta = isGiris(fis.tur) ? fis.tutar : -fis.tutar;
       run(`UPDATE cariler SET ${alan} = ? WHERE id = ?`, [cari[alan] + cariDelta, fis.cari_id]);
     }
     run("DELETE FROM cari_hareketleri WHERE cari_id=? AND tutar=? AND tarih=? AND kaynak='banka'",
@@ -380,6 +428,62 @@ function cekHareketGeriAl(cs) {
   run('DELETE FROM banka_hareketleri WHERE id = ?', [id]);
   saveDb();
   return true;
+};
+  H["banka:fis:guncelle"] = (_, d) => {
+  const id = Number(d.id);
+  const eski = getOne('SELECT * FROM banka_hareketleri WHERE id = ?', [id]);
+  if (!eski) throw new Error('Hareket bulunamadı.');
+  if (eski.kaynak === 'acilis') throw new Error('Açılış/devir hareketi buradan düzenlenemez — Hesabı Düzenle ekranını kullanın.');
+  if (eski.belge_no && /^MAA-/.test(eski.belge_no)) throw new Error('Maaş ödemesine bağlı hareket buradan düzenlenemez.');
+  if (!d.tutar || d.tutar <= 0) throw new Error('Tutar sıfırdan büyük olmalıdır');
+
+  // 1) Eski etkiyi geri al (banka bakiyesi + cari)
+  const eskiHesap = getOne('SELECT * FROM banka_hesaplari WHERE id = ?', [eski.hesap_id]);
+  if (eskiHesap) {
+    const geri = isGiris(eski.tur) ? -eski.tutar : eski.tutar;
+    run('UPDATE banka_hesaplari SET bakiye = ? WHERE id = ?', [eskiHesap.bakiye + geri, eskiHesap.id]);
+    if (eski.cari_id) {
+      const alan = eskiHesap.para_birimi === 'USD' ? 'bakiye_USD' : 'bakiye_IQD';
+      const cari = getOne('SELECT * FROM cariler WHERE id = ?', [eski.cari_id]);
+      // cari geri alma, banka bakiyesinin tersidir (alacak -tutar işlemişti → +tutar geri)
+      if (cari) run(`UPDATE cariler SET ${alan} = ? WHERE id = ?`, [cari[alan] - geri, eski.cari_id]);
+      run("DELETE FROM cari_hareketleri WHERE cari_id=? AND tutar=? AND tarih=? AND kaynak='banka'",
+        [eski.cari_id, eski.tutar, eski.tarih]);
+    }
+  }
+
+  // 2) Satırı güncelle
+  const hesap_id = Number(d.hesap_id ?? eski.hesap_id);
+  const tarih    = d.tarih ?? eski.tarih;
+  const tur      = d.tur ?? eski.tur;
+  const tutar    = Number(d.tutar);
+  const aciklama = d.aciklama ?? '';
+  const belge_no = d.belge_no ?? '';
+  const cari_id  = d.cari_id ? Number(d.cari_id) : null;
+  const proje_id = d.proje_id ? Number(d.proje_id) : null;
+  const ortak_id = d.ortak_id ? Number(d.ortak_id) : null;
+  const kategori_id = d.kategori_id ? Number(d.kategori_id) : null;
+  run('UPDATE banka_hareketleri SET hesap_id=?, tarih=?, tur=?, tutar=?, aciklama=?, belge_no=?, cari_id=?, proje_id=?, ortak_id=?, kategori_id=? WHERE id=?',
+    [hesap_id, tarih, tur, tutar, aciklama, belge_no, cari_id, proje_id, ortak_id, kategori_id, id]);
+
+  // 3) Yeni etkiyi uygula
+  const yh = getOne('SELECT * FROM banka_hesaplari WHERE id = ?', [hesap_id]);
+  if (!yh) throw new Error('Banka hesabı bulunamadı');
+  run('UPDATE banka_hesaplari SET bakiye = ? WHERE id = ?', [yh.bakiye + (isGiris(tur) ? tutar : -tutar), yh.id]);
+  if (cari_id) {
+    const cariTur = isGiris(tur) ? 'alacak' : 'borc';
+    run('INSERT INTO cari_hareketleri (cari_id, tarih, tur, tutar, para_birimi, aciklama, belge_no, kaynak) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+      [cari_id, tarih, cariTur, tutar, yh.para_birimi, aciklama, belge_no, 'banka']);
+    const alan = yh.para_birimi === 'USD' ? 'bakiye_USD' : 'bakiye_IQD';
+    const cari = getOne('SELECT * FROM cariler WHERE id = ?', [cari_id]);
+    if (cari) {
+      const delta = cariTur === 'alacak' ? -tutar : tutar;
+      run(`UPDATE cariler SET ${alan} = ? WHERE id = ?`, [cari[alan] + delta, cari_id]);
+    }
+  }
+
+  saveDb();
+  return getOne('SELECT * FROM banka_hareketleri WHERE id = ?', [id]);
 };
   H["stok-gruplan:getir"] = () => {
   return getAll('SELECT * FROM stok_gruplan ORDER BY ad');
@@ -2120,4 +2224,4 @@ function cekHareketGeriAl(cs) {
   return H;
 };
 module.exports.SEMA = "\r\n    CREATE TABLE IF NOT EXISTS kasalar (\r\n      id INTEGER PRIMARY KEY AUTOINCREMENT,\r\n      ad TEXT NOT NULL,\r\n      para_birimi TEXT NOT NULL DEFAULT 'IQD',\r\n      bakiye REAL NOT NULL DEFAULT 0\r\n    );\r\n\r\n    CREATE TABLE IF NOT EXISTS kasa_hareketleri (\r\n      id INTEGER PRIMARY KEY AUTOINCREMENT,\r\n      kasa_id INTEGER NOT NULL,\r\n      tarih TEXT NOT NULL,\r\n      tur TEXT NOT NULL,\r\n      tutar REAL NOT NULL,\r\n      aciklama TEXT DEFAULT '',\r\n      belge_no TEXT DEFAULT '',\r\n      cari_id INTEGER,\r\n      proje_id INTEGER\r\n    );\r\n\r\n    CREATE TABLE IF NOT EXISTS banka_hesaplari (\r\n      id INTEGER PRIMARY KEY AUTOINCREMENT,\r\n      banka_adi TEXT NOT NULL,\r\n      hesap_no TEXT DEFAULT '',\r\n      para_birimi TEXT NOT NULL DEFAULT 'IQD',\r\n      bakiye REAL NOT NULL DEFAULT 0\r\n    );\r\n\r\n    CREATE TABLE IF NOT EXISTS banka_hareketleri (\r\n      id INTEGER PRIMARY KEY AUTOINCREMENT,\r\n      hesap_id INTEGER NOT NULL,\r\n      tarih TEXT NOT NULL,\r\n      tur TEXT NOT NULL,\r\n      tutar REAL NOT NULL,\r\n      aciklama TEXT DEFAULT '',\r\n      belge_no TEXT DEFAULT '',\r\n      cari_id INTEGER,\r\n      proje_id INTEGER\r\n    );\r\n\r\n    CREATE TABLE IF NOT EXISTS cariler (\r\n      id INTEGER PRIMARY KEY AUTOINCREMENT,\r\n      ad TEXT NOT NULL,\r\n      tur TEXT NOT NULL,\r\n      telefon TEXT DEFAULT '',\r\n      adres TEXT DEFAULT '',\r\n      bakiye_IQD REAL DEFAULT 0,\r\n      bakiye_USD REAL DEFAULT 0\r\n    );\r\n\r\n    CREATE TABLE IF NOT EXISTS cari_hareketleri (\r\n      id INTEGER PRIMARY KEY AUTOINCREMENT,\r\n      cari_id INTEGER NOT NULL,\r\n      tarih TEXT NOT NULL,\r\n      tur TEXT NOT NULL,\r\n      tutar REAL NOT NULL,\r\n      para_birimi TEXT NOT NULL DEFAULT 'IQD',\r\n      aciklama TEXT DEFAULT '',\r\n      belge_no TEXT DEFAULT '',\r\n      kaynak TEXT DEFAULT ''\r\n    );\r\n\r\n    CREATE TABLE IF NOT EXISTS projeler (\r\n      id INTEGER PRIMARY KEY AUTOINCREMENT,\r\n      ad TEXT NOT NULL,\r\n      aciklama TEXT DEFAULT '',\r\n      durum TEXT DEFAULT 'aktif',\r\n      baslangic TEXT DEFAULT '',\r\n      bitis TEXT DEFAULT ''\r\n    );\r\n\r\n    CREATE TABLE IF NOT EXISTS kategoriler (\r\n      id INTEGER PRIMARY KEY AUTOINCREMENT,\r\n      ad TEXT NOT NULL,\r\n      tur TEXT NOT NULL\r\n    );\r\n\r\n    CREATE TABLE IF NOT EXISTS faturalar (\r\n      id INTEGER PRIMARY KEY AUTOINCREMENT,\r\n      fatura_no TEXT NOT NULL,\r\n      tur TEXT NOT NULL,\r\n      tarih TEXT NOT NULL,\r\n      cari_id INTEGER,\r\n      para_birimi TEXT NOT NULL DEFAULT 'IQD',\r\n      toplam REAL NOT NULL DEFAULT 0,\r\n      aciklama TEXT DEFAULT '',\r\n      durum TEXT DEFAULT 'acik'\r\n    );\r\n\r\n    CREATE TABLE IF NOT EXISTS fatura_kalemleri (\r\n      id INTEGER PRIMARY KEY AUTOINCREMENT,\r\n      fatura_id INTEGER NOT NULL,\r\n      aciklama TEXT NOT NULL,\r\n      miktar REAL NOT NULL DEFAULT 1,\r\n      birim_fiyat REAL NOT NULL DEFAULT 0,\r\n      toplam REAL NOT NULL DEFAULT 0\r\n    );\r\n  \n\r\n    CREATE TABLE IF NOT EXISTS stoklar (\r\n      id INTEGER PRIMARY KEY AUTOINCREMENT,\r\n      kod TEXT DEFAULT '',\r\n      ad TEXT NOT NULL,\r\n      birim TEXT DEFAULT 'Pcs',\r\n      kategori TEXT DEFAULT '',\r\n      mevcut_miktar REAL DEFAULT 0,\r\n      min_miktar REAL DEFAULT 0,\r\n      aciklama TEXT DEFAULT ''\r\n    );\r\n    CREATE TABLE IF NOT EXISTS stok_hareketleri (\r\n      id INTEGER PRIMARY KEY AUTOINCREMENT,\r\n      stok_id INTEGER NOT NULL,\r\n      tarih TEXT NOT NULL,\r\n      tur TEXT NOT NULL,\r\n      miktar REAL NOT NULL,\r\n      onceki_miktar REAL NOT NULL DEFAULT 0,\r\n      sonraki_miktar REAL NOT NULL DEFAULT 0,\r\n      fatura_id INTEGER,\r\n      aciklama TEXT DEFAULT ''\r\n    );\r\n  \n\r\n    CREATE TABLE IF NOT EXISTS ortaklar (\r\n      id INTEGER PRIMARY KEY AUTOINCREMENT,\r\n      ad TEXT NOT NULL,\r\n      soyad TEXT DEFAULT '',\r\n      telefon TEXT DEFAULT '',\r\n      email TEXT DEFAULT '',\r\n      hisse_orani REAL DEFAULT 0,\r\n      giris_tarihi TEXT DEFAULT '',\r\n      notlar TEXT DEFAULT '',\r\n      durum TEXT DEFAULT 'aktif'\r\n    );\r\n    CREATE TABLE IF NOT EXISTS ortak_hareketleri (\r\n      id INTEGER PRIMARY KEY AUTOINCREMENT,\r\n      ortak_id INTEGER NOT NULL,\r\n      tarih TEXT NOT NULL,\r\n      tur TEXT NOT NULL,\r\n      tutar REAL NOT NULL,\r\n      para_birimi TEXT DEFAULT 'USD',\r\n      odeme_turu TEXT DEFAULT 'kasa',\r\n      kaynak_id INTEGER,\r\n      aciklama TEXT DEFAULT '',\r\n      belge_no TEXT DEFAULT ''\r\n    );\r\n  \n\r\n    CREATE TABLE IF NOT EXISTS puantaj (\r\n      id INTEGER PRIMARY KEY AUTOINCREMENT,\r\n      personel_id INTEGER NOT NULL,\r\n      yil INTEGER NOT NULL,\r\n      ay INTEGER NOT NULL,\r\n      gun INTEGER NOT NULL,\r\n      durum TEXT DEFAULT '',\r\n      UNIQUE(personel_id, yil, ay, gun)\r\n    );\r\n  \n\r\n    CREATE TABLE IF NOT EXISTS personeller (\r\n      id INTEGER PRIMARY KEY AUTOINCREMENT,\r\n      ad TEXT NOT NULL,\r\n      soyad TEXT DEFAULT '',\r\n      pozisyon TEXT DEFAULT '',\r\n      telefon TEXT DEFAULT '',\r\n      ise_giris TEXT DEFAULT '',\r\n      maas REAL DEFAULT 0,\r\n      para_birimi TEXT DEFAULT 'USD',\r\n      durum TEXT DEFAULT 'aktif'\r\n    );\r\n    CREATE TABLE IF NOT EXISTS maas_odemeleri (\r\n      id INTEGER PRIMARY KEY AUTOINCREMENT,\r\n      personel_id INTEGER NOT NULL,\r\n      donem TEXT NOT NULL,\r\n      tarih TEXT NOT NULL,\r\n      brut REAL NOT NULL DEFAULT 0,\r\n      kesinti REAL DEFAULT 0,\r\n      net REAL NOT NULL DEFAULT 0,\r\n      para_birimi TEXT DEFAULT 'USD',\r\n      odeme_turu TEXT DEFAULT 'kasa',\r\n      kaynak_id INTEGER,\r\n      aciklama TEXT DEFAULT ''\r\n    );\r\n    CREATE TABLE IF NOT EXISTS personel_hareketleri (\r\n      id INTEGER PRIMARY KEY AUTOINCREMENT,\r\n      personel_id INTEGER NOT NULL,\r\n      tarih TEXT NOT NULL,\r\n      tur TEXT NOT NULL,\r\n      tutar REAL NOT NULL DEFAULT 0,\r\n      kaynak TEXT DEFAULT '',\r\n      yil INTEGER DEFAULT NULL,\r\n      ay INTEGER DEFAULT NULL,\r\n      gun INTEGER DEFAULT NULL,\r\n      aciklama TEXT DEFAULT ''\r\n    );\r\n  \n\r\n    CREATE TABLE IF NOT EXISTS ayarlar (\r\n      anahtar TEXT PRIMARY KEY,\r\n      deger TEXT\r\n    );\r\n  \n\r\n    CREATE TABLE IF NOT EXISTS stok_gruplan (\r\n      id INTEGER PRIMARY KEY AUTOINCREMENT,\r\n      ad TEXT NOT NULL,\r\n      kod TEXT DEFAULT '',\r\n      aciklama TEXT DEFAULT ''\r\n    );\r\n  \n\r\n    CREATE TABLE IF NOT EXISTS hakedis_pozlar (\r\n      id INTEGER PRIMARY KEY AUTOINCREMENT,\r\n      proje_id INTEGER NOT NULL,\r\n      grup TEXT DEFAULT '',\r\n      poz_no TEXT DEFAULT '',\r\n      tanim TEXT NOT NULL,\r\n      birim TEXT DEFAULT 'Adet',\r\n      kesif_miktar REAL DEFAULT 0,\r\n      bf_iscilik REAL DEFAULT 0,\r\n      bf_malzeme REAL DEFAULT 0,\r\n      sira INTEGER DEFAULT 0\r\n    );\r\n    CREATE TABLE IF NOT EXISTS hakedisler (\r\n      id INTEGER PRIMARY KEY AUTOINCREMENT,\r\n      proje_id INTEGER NOT NULL,\r\n      hakedis_no INTEGER NOT NULL DEFAULT 1,\r\n      tarih TEXT DEFAULT ''\r\n    );\r\n    CREATE TABLE IF NOT EXISTS hakedis_satirlar (\r\n      id INTEGER PRIMARY KEY AUTOINCREMENT,\r\n      hakedis_id INTEGER NOT NULL,\r\n      poz_id INTEGER NOT NULL,\r\n      bu_miktar REAL DEFAULT 0,\r\n      UNIQUE(hakedis_id, poz_id)\r\n    );\r\n    CREATE TABLE IF NOT EXISTS ilave_isler (\r\n      id INTEGER PRIMARY KEY AUTOINCREMENT,\r\n      hakedis_id INTEGER NOT NULL,\r\n      tutanak_no TEXT DEFAULT '',\r\n      tutanak_tarih TEXT DEFAULT '',\r\n      imalat_adi TEXT DEFAULT '',\r\n      kirilim TEXT DEFAULT '',\r\n      birim TEXT DEFAULT '',\r\n      miktar REAL DEFAULT 0,\r\n      birim_fiyat REAL DEFAULT 0,\r\n      parite REAL DEFAULT 0,\r\n      sira INTEGER DEFAULT 0\r\n    );\r\n    CREATE TABLE IF NOT EXISTS kesintiler (\r\n      id INTEGER PRIMARY KEY AUTOINCREMENT,\r\n      hakedis_id INTEGER NOT NULL,\r\n      tarih TEXT DEFAULT '',\r\n      aciklama TEXT DEFAULT '',\r\n      birim TEXT DEFAULT '',\r\n      miktar REAL DEFAULT 0,\r\n      birim_fiyat REAL DEFAULT 0,\r\n      parite REAL DEFAULT 0,\r\n      sira INTEGER DEFAULT 0\r\n    );\r\n    CREATE TABLE IF NOT EXISTS progress_report (\r\n      hakedis_id INTEGER PRIMARY KEY,\r\n      subcontractor TEXT DEFAULT '',\r\n      works_name TEXT DEFAULT '',\r\n      type_manuf TEXT DEFAULT '',\r\n      nusha TEXT DEFAULT '',\r\n      ppc_type TEXT DEFAULT '',\r\n      project_name TEXT DEFAULT '',\r\n      project_location TEXT DEFAULT '',\r\n      scope TEXT DEFAULT '',\r\n      employer TEXT DEFAULT '',\r\n      contract_no TEXT DEFAULT '',\r\n      subcontractor_full TEXT DEFAULT '',\r\n      contract_value REAL DEFAULT 0,\r\n      change_order TEXT DEFAULT '',\r\n      guarantee TEXT DEFAULT '',\r\n      site_delivery_date TEXT DEFAULT '',\r\n      time_completion TEXT DEFAULT '',\r\n      additional_days TEXT DEFAULT '',\r\n      notes TEXT DEFAULT ''\r\n    );\r\n  \n\r\n    CREATE TABLE IF NOT EXISTS cek_senet (\r\n      id INTEGER PRIMARY KEY AUTOINCREMENT,\r\n      tip TEXT NOT NULL DEFAULT 'cek',\r\n      yon TEXT NOT NULL DEFAULT 'alinan',\r\n      cari_id INTEGER,\r\n      tutar REAL NOT NULL DEFAULT 0,\r\n      para_birimi TEXT NOT NULL DEFAULT 'USD',\r\n      vade TEXT DEFAULT '',\r\n      tarih TEXT DEFAULT '',\r\n      banka TEXT DEFAULT '',\r\n      cek_no TEXT DEFAULT '',\r\n      durum TEXT DEFAULT 'portfoy',\r\n      hesap_tip TEXT DEFAULT '',\r\n      hesap_id INTEGER,\r\n      aciklama TEXT DEFAULT ''\r\n    );\r\n\r\n    CREATE TABLE IF NOT EXISTS proje_kesif (\r\n      id INTEGER PRIMARY KEY AUTOINCREMENT,\r\n      proje_id INTEGER NOT NULL,\r\n      tur TEXT NOT NULL DEFAULT 'elektrik',\r\n      poz_no TEXT DEFAULT '',\r\n      ad TEXT NOT NULL DEFAULT '',\r\n      birim TEXT DEFAULT 'Adet',\r\n      miktar REAL DEFAULT 0,\r\n      birim_fiyat REAL DEFAULT 0,\r\n      para_birimi TEXT DEFAULT 'USD',\r\n      sira INTEGER DEFAULT 0\r\n    );\r\n\r\n    CREATE TABLE IF NOT EXISTS proje_iscilik_kesif (\r\n      id INTEGER PRIMARY KEY AUTOINCREMENT,\r\n      proje_id INTEGER NOT NULL,\r\n      isci_adi TEXT NOT NULL DEFAULT '',\r\n      gun REAL DEFAULT 0,\r\n      gundelik REAL DEFAULT 0,\r\n      para_birimi TEXT DEFAULT 'USD',\r\n      sira INTEGER DEFAULT 0\r\n    );\r\n\r\n    CREATE TABLE IF NOT EXISTS proje_kesif_3d (\r\n      id INTEGER PRIMARY KEY AUTOINCREMENT,\r\n      kesif_id INTEGER NOT NULL,\r\n      x REAL DEFAULT 0,\r\n      y REAL DEFAULT 0,\r\n      z REAL DEFAULT 0,\r\n      rotasyon_x REAL DEFAULT 0,\r\n      rotasyon_y REAL DEFAULT 0,\r\n      rotasyon_z REAL DEFAULT 0,\r\n      olcek REAL DEFAULT 1\r\n    );\r\n\r\n    CREATE TABLE IF NOT EXISTS proje_kat_plani (\r\n      id INTEGER PRIMARY KEY AUTOINCREMENT,\r\n      proje_id INTEGER NOT NULL,\r\n      resim_data TEXT,\r\n      items_json TEXT DEFAULT '[]',\r\n      tur TEXT DEFAULT 'elektrik',\r\n      olusturma_tarihi TEXT DEFAULT CURRENT_TIMESTAMP,\r\n      guncelleme_tarihi TEXT DEFAULT CURRENT_TIMESTAMP\r\n    );\r\n\r\n    CREATE TABLE IF NOT EXISTS proje_depo_3d (\r\n      id INTEGER PRIMARY KEY AUTOINCREMENT,\r\n      proje_id INTEGER NOT NULL,\r\n      nesneler_json TEXT DEFAULT '[]',\r\n      katmanlar_json TEXT DEFAULT '[]',\r\n      tur TEXT DEFAULT 'elektrik',\r\n      olusturma_tarihi TEXT DEFAULT CURRENT_TIMESTAMP,\r\n      guncelleme_tarihi TEXT DEFAULT CURRENT_TIMESTAMP\r\n    );\r\n\r\n    CREATE TABLE IF NOT EXISTS proje_3d_editor (\r\n      id INTEGER PRIMARY KEY AUTOINCREMENT,\r\n      proje_id INTEGER NOT NULL,\r\n      nesneler_json TEXT DEFAULT '[]',\r\n      tur TEXT DEFAULT 'elektrik',\r\n      olusturma_tarihi TEXT DEFAULT CURRENT_TIMESTAMP,\r\n      guncelleme_tarihi TEXT DEFAULT CURRENT_TIMESTAMP\r\n    );\r\n  \n";
-module.exports.MIGRATIONS = ["ALTER TABLE cariler ADD COLUMN vergi_no TEXT DEFAULT ''","ALTER TABLE fatura_kalemleri ADD COLUMN birim TEXT DEFAULT 'Adet'","ALTER TABLE fatura_kalemleri ADD COLUMN marka TEXT DEFAULT ''","ALTER TABLE faturalar ADD COLUMN indirim INTEGER DEFAULT 0","ALTER TABLE fatura_kalemleri ADD COLUMN stok_id INTEGER","ALTER TABLE kasa_hareketleri ADD COLUMN ortak_id INTEGER","ALTER TABLE banka_hareketleri ADD COLUMN ortak_id INTEGER","ALTER TABLE personel_hareketleri ADD COLUMN yil INTEGER DEFAULT NULL","ALTER TABLE personel_hareketleri ADD COLUMN ay INTEGER DEFAULT NULL","ALTER TABLE personel_hareketleri ADD COLUMN gun INTEGER DEFAULT NULL","ALTER TABLE puantaj ADD COLUMN mesai_saat REAL DEFAULT 0","ALTER TABLE faturalar ADD COLUMN belge_turu TEXT DEFAULT 'fatura'","ALTER TABLE maas_odemeleri ADD COLUMN prim REAL DEFAULT 0","ALTER TABLE maas_odemeleri ADD COLUMN kesinti_neden TEXT DEFAULT ''","ALTER TABLE stoklar ADD COLUMN barkod TEXT DEFAULT ''","ALTER TABLE stoklar ADD COLUMN alis_fiyat REAL DEFAULT 0","ALTER TABLE cariler ADD COLUMN fatura_no_prefix TEXT DEFAULT ''","ALTER TABLE stoklar ADD COLUMN satis_fiyat REAL DEFAULT 0","ALTER TABLE stoklar ADD COLUMN para_birimi TEXT DEFAULT 'USD'","ALTER TABLE faturalar ADD COLUMN odenen REAL DEFAULT 0","ALTER TABLE faturalar ADD COLUMN vade TEXT DEFAULT ''","ALTER TABLE kasa_hareketleri ADD COLUMN kategori_id INTEGER","ALTER TABLE banka_hareketleri ADD COLUMN kategori_id INTEGER","ALTER TABLE personeller ADD COLUMN proje_id INTEGER","ALTER TABLE maas_odemeleri ADD COLUMN donem_bas TEXT DEFAULT ''","ALTER TABLE maas_odemeleri ADD COLUMN donem_bit TEXT DEFAULT ''","ALTER TABLE stoklar ADD COLUMN grup_id INTEGER","ALTER TABLE stok_gruplan ADD COLUMN parent_id INTEGER"];
+module.exports.MIGRATIONS = ["ALTER TABLE cariler ADD COLUMN vergi_no TEXT DEFAULT ''","ALTER TABLE fatura_kalemleri ADD COLUMN birim TEXT DEFAULT 'Adet'","ALTER TABLE fatura_kalemleri ADD COLUMN marka TEXT DEFAULT ''","ALTER TABLE faturalar ADD COLUMN indirim INTEGER DEFAULT 0","ALTER TABLE fatura_kalemleri ADD COLUMN stok_id INTEGER","ALTER TABLE kasa_hareketleri ADD COLUMN ortak_id INTEGER","ALTER TABLE banka_hareketleri ADD COLUMN ortak_id INTEGER","ALTER TABLE personel_hareketleri ADD COLUMN yil INTEGER DEFAULT NULL","ALTER TABLE personel_hareketleri ADD COLUMN ay INTEGER DEFAULT NULL","ALTER TABLE personel_hareketleri ADD COLUMN gun INTEGER DEFAULT NULL","ALTER TABLE puantaj ADD COLUMN mesai_saat REAL DEFAULT 0","ALTER TABLE faturalar ADD COLUMN belge_turu TEXT DEFAULT 'fatura'","ALTER TABLE maas_odemeleri ADD COLUMN prim REAL DEFAULT 0","ALTER TABLE maas_odemeleri ADD COLUMN kesinti_neden TEXT DEFAULT ''","ALTER TABLE stoklar ADD COLUMN barkod TEXT DEFAULT ''","ALTER TABLE stoklar ADD COLUMN alis_fiyat REAL DEFAULT 0","ALTER TABLE cariler ADD COLUMN fatura_no_prefix TEXT DEFAULT ''","ALTER TABLE stoklar ADD COLUMN satis_fiyat REAL DEFAULT 0","ALTER TABLE stoklar ADD COLUMN para_birimi TEXT DEFAULT 'USD'","ALTER TABLE faturalar ADD COLUMN odenen REAL DEFAULT 0","ALTER TABLE faturalar ADD COLUMN vade TEXT DEFAULT ''","ALTER TABLE kasa_hareketleri ADD COLUMN kategori_id INTEGER","ALTER TABLE banka_hareketleri ADD COLUMN kategori_id INTEGER","ALTER TABLE banka_hareketleri ADD COLUMN kaynak TEXT DEFAULT ''","ALTER TABLE personeller ADD COLUMN proje_id INTEGER","ALTER TABLE maas_odemeleri ADD COLUMN donem_bas TEXT DEFAULT ''","ALTER TABLE maas_odemeleri ADD COLUMN donem_bit TEXT DEFAULT ''","ALTER TABLE stoklar ADD COLUMN grup_id INTEGER","ALTER TABLE stok_gruplan ADD COLUMN parent_id INTEGER"];

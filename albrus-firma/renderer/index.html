@@ -111,6 +111,7 @@
     .badge { display: inline-flex; align-items: center; padding: 2px 8px; border-radius: 4px; font-size: 11px; font-weight: 600; }
     .b-giris     { background: rgba(34,197,94,.15);  color: var(--green); }
     .b-cikis     { background: rgba(239,68,68,.15);  color: var(--red); }
+    .b-devir     { background: rgba(59,130,246,.15); color: #2563eb; }
     .b-musteri   { background: rgba(59,130,246,.15); color: var(--blue); }
     .b-tedarikci { background: rgba(168,85,247,.15); color: var(--purple); }
     .b-diger     { background: rgba(119,119,119,.15); color: var(--dim); }
@@ -435,6 +436,8 @@
       <div class="filter-bar">
         <input type="text" id="bf-bas" placeholder="2026-01-01" maxlength="10" oninput="onTarihInput(this);loadBankaHareketler()" title="Başlangıç">
         <input type="text" id="bf-bit" placeholder="2026-12-31" maxlength="10" oninput="onTarihInput(this);loadBankaHareketler()" title="Bitiş">
+        <button class="btn btn-ghost btn-sm" onclick="bankaYilFiltre(0)" title="Bu yılın hareketleri, üstte önceki yıldan devir satırı ile">Bu Yıl + Devir</button>
+        <button class="btn btn-ghost btn-sm" onclick="bankaYilFiltre(-1)" title="Geçen yılın hareketleri">Geçen Yıl</button>
         <button class="btn btn-ghost btn-sm" onclick="clearBankaFiltre()">Temizle</button>
         <button class="btn btn-ghost btn-sm" onclick="printBankaEkstre()">Ekstre PDF</button>
       </div>
@@ -998,8 +1001,22 @@
       <select id="ba-pb"><option value="IQD">IQD — Dinar</option><option value="USD">USD — Dolar</option></select>
     </div>
     <div class="fg" id="ba-bakiye-wrap">
-      <label>Açılış Bakiyesi</label>
+      <label>Açılış Bakiyesi / Önceki Yıldan Devir</label>
       <input type="text" id="ba-bakiye" placeholder="0" inputmode="numeric" oninput="onTutarInput(this)">
+      <div style="font-size:11px;color:#888;margin-top:3px">
+        Hareket listesinde "Açılış / Devir" satırı olarak görünür. Boş bırakılırsa açılış kaydı silinir.
+      </div>
+    </div>
+    <div class="fg" id="ba-acilis-yon-wrap">
+      <label>Devir Yönü</label>
+      <select id="ba-acilis-yon">
+        <option value="arti">Bakiye var (+)</option>
+        <option value="eksi">Eksi bakiye / kredi (−)</option>
+      </select>
+    </div>
+    <div class="fg" id="ba-acilis-tarih-wrap">
+      <label>Devir Tarihi</label>
+      <input type="text" id="ba-acilis-tarih" placeholder="2026-01-01" maxlength="10" oninput="onTarihInput(this)">
     </div>
     <div class="modal-actions">
       <button class="btn btn-ghost" onclick="closeModal('m-banka-ekle')">İptal</button>
@@ -2172,6 +2189,86 @@ function fmtTutar(n) {
   return n.toString().replace(/\B(?=(\d{3})+(?!\d))/g, '.');
 }
 
+// ══════════ ÇEVİRİ (TR → EN) — hibrit: çevrimdışı sözlük + çevrimiçi yedek ══════════
+const CEVIRI_SOZLUK = {
+  // — tam ifadeler —
+  'mağaza bakımı':'Store Maintenance','mağaza bakım':'Store Maintenance','bakım maliyeti':'Maintenance cost',
+  'cam montajı':'Glass Installation','cam değişimi':'Glass Replacement','ayna değişimi':'Mirror Replacement',
+  'led değişimi':'LED Replacement','led değişim':'LED Replacement','led sürücü değişimi':'LED Driver Replacement',
+  'led trafo değişimi':'LED Transformer Replacement','trafo değişimi':'Transformer Replacement',
+  'ups batarya değişimi':'UPS Battery Replacement','batarya değişimi':'Battery Replacement',
+  'akü değişimi':'Battery Replacement','sigorta değişimi':'Circuit Breaker Replacement',
+  'kapı sensörü montajı':'Door Sensor Installation','kapı sensörü':'Door Sensor','sensör montajı':'Sensor Installation',
+  'kapı tamiri':'Door Repair','kapı onarımı':'Door Repair','kapı tamir':'Door Repair',
+  'yürüyen merdiven onarımı':'Escalator Repair','yürüyen merdiven':'Escalator',
+  'asansör montajı':'Elevator Installation','asansör':'Elevator',
+  'jeneratör kayış değişimi':'Generator Belt Replacement','kayış değişimi':'Belt Replacement','jeneratör':'Generator',
+  'priz değişimi':'Socket Replacement','projeksiyon montajı':'Projector Installation','projeksiyon':'Projector',
+  'tavan tamiri':'Ceiling Repair','tavan onarımı':'Ceiling Repair','duvar tamiri':'Wall Repair',
+  'elektrik işleri':'Electrical Works','elektrik işi':'Electrical Work','inşaat işleri':'Construction Works',
+  'yangın kapısı montajı':'Fire Door Installation','yangın kapısı':'Fire Door','alarm sistemi montajı':'Alarm System Installation',
+  'uzaktan kumanda değişimi':'Remote Control Replacement','logo değişimi':'Logo Replacement','logo tamiri':'Logo Repair',
+  'merdiven inşaatı':'Staircase Construction','seramik montajı':'Ceramic Installation','boya işi':'Painting Work',
+  'avans ödemesi':'Advance Payment','ara ödeme':'Interim Payment','ön ödeme':'Prepayment','işçilik bedeli':'Labor Cost',
+  // — kelimeler / ekler —
+  'bakım':'Maintenance','montajı':'Installation','montaj':'Installation','kurulumu':'Installation','kurulum':'Installation',
+  'değişimi':'Replacement','değişim':'Replacement','onarımı':'Repair','onarım':'Repair','tamiri':'Repair','tamir':'Repair',
+  'maliyeti':'Cost','bedeli':'Cost','ücreti':'Fee','işçilik':'Labor','nakliye':'Transport','montajı ve':'Installation and',
+  'elektrik':'Electrical','mekanik':'Mechanical','su tesisatı':'Plumbing','tesisat':'Installation','boya':'Paint',
+  'duvar':'Wall','tavan':'Ceiling','zemin':'Floor','kapı':'Door','pencere':'Window','ayna':'Mirror','cam':'Glass',
+  'sigorta':'Circuit Breaker','priz':'Socket','anahtar':'Switch','kablo':'Cable','pano':'Panel','jeneratör':'Generator',
+  'batarya':'Battery','akü':'Battery','sensör':'Sensor','alarm':'Alarm','kumanda':'Remote Control','logo':'Logo',
+  'mağaza':'Store','depo':'Warehouse','ofis':'Office','şube':'Branch','adet':'pcs',
+  // — yer adları —
+  'erbil':'Erbil','kerkük':'Kirkuk','duhok':'Duhok','süleymaniye':'Sulaymaniyah','bağdat':'Baghdad','musul':'Mosul','irak':'Iraq',
+};
+const _CEV_KEYS = Object.keys(CEVIRI_SOZLUK).sort((a,b)=>b.length-a.length);
+const _trNorm = s => s.toLocaleLowerCase('tr').replace(/\s+/g,' ').trim();
+function ceviriOffline(tr){
+  const key = _trNorm(tr);
+  if (CEVIRI_SOZLUK[key]) return { t: CEVIRI_SOZLUK[key], tam: true };
+  let s = tr, degisti = false;
+  for (const k of _CEV_KEYS){
+    const esc = k.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
+    const re = new RegExp('(^|[\\s.,;:/()\\-])('+esc+')(?=[\\s.,;:/()\\-]|$)','gi');
+    if (re.test(s)){ s = s.replace(re, (m,p1)=> p1 + CEVIRI_SOZLUK[k]); degisti = true; }
+  }
+  return { t: s.trim(), tam: false, degisti };
+}
+async function ceviriHibrit(tr){
+  const off = ceviriOffline(tr);
+  if (off.tam) return off.t;               // bilinen ifade → çevrimdışı (gizli, anında)
+  try { const on = await inv('ceviri:online', tr); if (on) return on; } catch(_){}
+  return off.t;                            // internet yoksa kısmi çevrimdışı
+}
+function ceviriNot(msg){
+  let n = document.getElementById('_ceviri_not');
+  if (!n){ n = document.createElement('div'); n.id='_ceviri_not';
+    n.style.cssText='position:fixed;bottom:20px;left:50%;transform:translateX(-50%);background:#1f2937;color:#fff;padding:8px 16px;border-radius:6px;font-size:13px;z-index:99999;box-shadow:0 4px 16px rgba(0,0,0,.3);transition:opacity .3s';
+    document.body.appendChild(n); }
+  n.textContent = msg; n.style.opacity='1';
+  clearTimeout(n._t); n._t = setTimeout(()=>{ n.style.opacity='0'; }, 2000);
+}
+async function cevirElement(el){
+  if (!el || !('value' in el) || !el.value || !el.value.trim()) return;
+  // ikinci kez → geri al
+  if (el.dataset.ceviriCevrik && el.dataset.ceviriCevrik === el.value){
+    el.value = el.dataset.ceviriYedek || ''; delete el.dataset.ceviriCevrik;
+    el.dispatchEvent(new Event('input',{bubbles:true})); ceviriNot('Geri alındı'); return;
+  }
+  const eski = el.value;
+  ceviriNot('Çevriliyor…');
+  try {
+    const yeni = await ceviriHibrit(eski);
+    el.dataset.ceviriYedek = eski; el.value = yeni; el.dataset.ceviriCevrik = yeni;
+    el.dispatchEvent(new Event('input',{bubbles:true})); ceviriNot('Çevrildi (geri almak için tekrar F9)');
+  } catch(e){ ceviriNot('Çeviri hatası'); }
+}
+function cevirInput(id){ cevirElement(document.getElementById(id)); }
+addEventListener('keydown', e => {
+  if (e.key === 'F9'){ e.preventDefault(); cevirElement(document.activeElement); }
+});
+
 // Kategori select doldur (gelir/gider gruplu)
 async function doldurKategori(selectId, secili) {
   const el = document.getElementById(selectId);
@@ -2450,7 +2547,7 @@ async function printKasaFis(id) {
   const k = S.secilenKasa;
   // Fiş A4'ün üst yarısına sığacak şekilde derli toplu; sayfa kenar boşluğu 1 cm.
   document.getElementById('print-area').innerHTML = `
-    <div style="font-family:'Segoe UI',Tahoma,sans-serif;color:#000;padding:14px 18px;margin:0;border:2.5px solid #111;border-radius:6px">
+    <div style="font-family:'Times New Roman',Times,serif;color:#000;padding:14px 18px;margin:0;border:2.5px solid #111;border-radius:6px">
       <div style="text-align:center;border-bottom:2px solid #000;padding-bottom:8px;margin-bottom:12px">
         <div style="font-size:18px;font-weight:800;letter-spacing:2px">${FIRMA}</div>
         <div style="font-size:13px;font-weight:700;margin-top:3px">KASA MAKBUZU</div>
@@ -2572,7 +2669,7 @@ async function kasaRaporPdf() {
   const donemText = (bas || bit) ? `${bas || '—'} / ${bit || '—'}` : 'Tüm Dönem';
   const content = `<style>
 @page{size:A4 portrait;margin:12mm}
-body{font-family:Arial,sans-serif;font-size:8px}
+body{font-family:'Times New Roman',Times,serif;font-size:8px}
 h1{font-size:14px;margin-bottom:3px}
 h2{font-size:10px;margin:14px 0 4px;border-bottom:1px solid #d1d5db;padding-bottom:3px}
 .sub{color:#555;font-size:9px;margin-bottom:14px}
@@ -2650,7 +2747,7 @@ async function bankaRaporPdf() {
   const donemText = (bas || bit) ? `${bas || '—'} / ${bit || '—'}` : 'Tüm Dönem';
   const content = `<style>
 @page{size:A4 portrait;margin:12mm}
-body{font-family:Arial,sans-serif;font-size:8px}
+body{font-family:'Times New Roman',Times,serif;font-size:8px}
 h1{font-size:14px;margin-bottom:3px}
 h2{font-size:10px;margin:14px 0 4px;border-bottom:1px solid #d1d5db;padding-bottom:3px}
 .sub{color:#555;font-size:9px;margin-bottom:14px}
@@ -2913,6 +3010,15 @@ async function secilenBanka(id) {
 }
 
 let _bankaHareketlerList = [];
+let _bankaDevir = 0;
+
+// Yıl filtresi: fark 0 = bu yıl, -1 = geçen yıl. Devir satırı otomatik çıkar.
+function bankaYilFiltre(fark) {
+  const yil = new Date().getFullYear() + fark;
+  document.getElementById('bf-bas').value = yil + '-01-01';
+  document.getElementById('bf-bit').value = yil + '-12-31';
+  loadBankaHareketler();
+}
 
 async function loadBankaHareketler() {
   if (!S.secilenBanka) return;
@@ -2925,31 +3031,60 @@ async function loadBankaHareketler() {
 
   _bankaHareketlerList = list;
 
+  // Başlangıç tarihi filtresi varsa, o tarihten önceki bakiye "devir" satırı olarak gösterilir.
+  const devir = bas ? await inv('banka:devir', { hesap_id: S.secilenBanka.id, tarih: bas }) : 0;
+  _bankaDevir = devir;
+
   const el = document.getElementById('banka-haraketler-tablo');
-  if (!list.length) { el.innerHTML = '<div class="empty">Hareket bulunamadı</div>'; return; }
+  if (!list.length && !bas) { el.innerHTML = '<div class="empty">Hareket bulunamadı</div>'; return; }
+
+  // Yürüyen bakiye: eskiden yeniye doğru hesaplanıp satırlara yazılır.
+  const pb = S.secilenBanka.para_birimi;
+  let yuruyen = devir;
+  const bakiyeler = {};
+  [...list].reverse().forEach(h => {
+    yuruyen += isGiris(h.tur) ? h.tutar : -h.tutar;
+    bakiyeler[h.id] = yuruyen;
+  });
+
+  const devirSatir = bas ? `
+    <tr style="background:#f2f6ff;font-weight:600">
+      <td>${fmtDate(bas)}</td>
+      <td><span class="badge b-devir">DEVİR</span></td>
+      <td class="${devir < 0 ? 'amt-neg' : 'amt-pos'}">${fmt(Math.abs(devir), pb)}</td>
+      <td colspan="4">Önceki dönemden devir (${fmtDate(bas)} öncesi bakiye)</td>
+      <td class="${devir < 0 ? 'amt-neg' : 'amt-pos'}">${fmt(devir, pb)}</td>
+      <td></td>
+    </tr>` : '';
 
   el.innerHTML = `
     <div class="table-head">
       <div class="table-head-title">${S.secilenBanka.banka_adi} Hareketleri</div>
     </div>
     <table><thead><tr>
-      <th>Tarih</th><th>Tür</th><th>Tutar</th><th>Cari</th><th>Ortak</th><th>Belge</th><th>Açıklama</th><th></th>
+      <th>Tarih</th><th>Tür</th><th>Tutar</th><th>Cari</th><th>Ortak</th><th>Belge</th><th>Açıklama</th><th>Bakiye</th><th></th>
     </tr></thead><tbody>
-      ${list.map(h => `
-        <tr>
+      ${devirSatir}
+      ${list.map(h => {
+        const acilis = h.kaynak === 'acilis';
+        const bak = bakiyeler[h.id] ?? 0;
+        return `
+        <tr${acilis ? ' style="background:#fffaf0"' : ''}>
           <td>${fmtDate(h.tarih)}</td>
-          <td><span class="badge b-${isGiris(h.tur) ? 'giris' : 'cikis'}">${TIP_ETIKET[h.tur] || h.tur}</span></td>
-          <td class="${isGiris(h.tur) ? 'amt-pos' : 'amt-neg'}">${fmt(h.tutar, S.secilenBanka.para_birimi)}</td>
+          <td><span class="badge b-${acilis ? 'devir' : (isGiris(h.tur) ? 'giris' : 'cikis')}">${acilis ? 'AÇILIŞ / DEVİR' : (TIP_ETIKET[h.tur] || h.tur)}</span></td>
+          <td class="${isGiris(h.tur) ? 'amt-pos' : 'amt-neg'}">${fmt(h.tutar, pb)}</td>
           <td>${h.cari_ad || '—'}</td>
           <td>${h.ortak_ad ? h.ortak_ad + (h.ortak_soyad ? ' '+h.ortak_soyad : '') : '—'}</td>
           <td>${h.belge_no || '—'}</td>
           <td>${h.aciklama || '—'}</td>
+          <td class="${bak < 0 ? 'amt-neg' : ''}">${fmt(bak, pb)}</td>
           <td style="display:flex;gap:4px;align-items:center">
             ${h.tur === 'gelen-havale' ? `<button class="btn-link btn-sm" onclick="printHavaleFis(${h.id})">Fis</button>` : ''}
+            ${acilis ? '' : `<button class="btn-link btn-sm" onclick="editBankaFis(${h.id})">Düzenle</button>`}
             <button class="btn-del" onclick="delBankaFis(${h.id})">✕</button>
           </td>
-        </tr>
-      `).join('')}
+        </tr>`;
+      }).join('')}
     </tbody></table>
   `;
 }
@@ -2960,17 +3095,20 @@ function clearBankaFiltre() {
   loadBankaHareketler();
 }
 
-async function openBankaFis() {
+let _bankaFisEditId = null;
+async function openBankaFis(fis = null) {
   if (!S.secilenBanka) return;
-  document.getElementById('m-banka-fis-title').textContent = `Banka Fişi — ${S.secilenBanka.banka_adi} (${S.secilenBanka.para_birimi})`;
-  document.getElementById('bf-tarih').value = today();
-  document.getElementById('bf-tutar').value = '';
-  document.getElementById('bf-aciklama').value = '';
-  const bfNo = await inv('sonraki:fis:no');
-  document.getElementById('bf-belge').value = bfNo;
-  document.getElementById('bf-tur').value = 'gelen-havale';
+  _bankaFisEditId = fis ? fis.id : null;
+  document.getElementById('m-banka-fis-title').textContent =
+    `${fis ? 'Banka Fişi Düzenle' : 'Banka Fişi'} — ${S.secilenBanka.banka_adi} (${S.secilenBanka.para_birimi})`;
+  document.getElementById('bf-tarih').value = fis ? fis.tarih : today();
+  document.getElementById('bf-tutar').value = fis ? fmtTutar(fis.tutar) : '';
+  document.getElementById('bf-aciklama').value = fis ? (fis.aciklama || '') : '';
+  document.getElementById('bf-belge').value = fis ? (fis.belge_no || '') : await inv('sonraki:fis:no');
+  document.getElementById('bf-tur').value = fis ? fis.tur : 'gelen-havale';
   document.getElementById('bf-komisyon').value = '';
   onBankaFisTurChange(document.getElementById('bf-tur'));
+  if (fis) { const kw = document.getElementById('bf-komisyon-wrap'); if (kw) kw.style.display = 'none'; }
 
   const [cariler, ortaklar] = await Promise.all([
     inv('cariler:getir'),
@@ -2986,8 +3124,19 @@ async function openBankaFis() {
 
   await doldurKategori('bf-kategori');
 
+  if (fis) {
+    document.getElementById('bf-cari').value = fis.cari_id || '';
+    document.getElementById('bf-ortak').value = fis.ortak_id || '';
+    document.getElementById('bf-kategori').value = fis.kategori_id || '';
+  }
+
   openModal('m-banka-fis');
   setTimeout(() => document.getElementById('bf-tarih').focus(), 80);
+}
+
+function editBankaFis(id) {
+  const fis = (_bankaHareketlerList || []).find(h => h.id === id);
+  if (fis) openBankaFis(fis);
 }
 
 function onBankaFisTurChange(sel) {
@@ -3013,8 +3162,15 @@ async function saveBankaFis() {
     kategori_id: document.getElementById('bf-kategori').value || null
   };
   if (!data.tarih || !data.tutar) { alert('Tarih ve tutar zorunludur.'); return; }
-  const komisyon = parseTutar('bf-komisyon');
   try {
+    if (_bankaFisEditId) {
+      await inv('banka:fis:guncelle', { ...data, id: _bankaFisEditId });
+      _bankaFisEditId = null;
+      closeModal('m-banka-fis');
+      loadBanka();
+      return;
+    }
+    const komisyon = parseTutar('bf-komisyon');
     await inv('banka:fis:ekle', data);
     if (komisyon > 0 && data.tur === 'gelen-havale') {
       await inv('banka:fis:ekle', {
@@ -3046,9 +3202,11 @@ async function printBankaEkstre() {
   const toplamGiris = list.filter(h => isGiris(h.tur)).reduce((s, h) => s + h.tutar, 0);
   const toplamCikis = list.filter(h => !isGiris(h.tur)).reduce((s, h) => s + h.tutar, 0);
   const donem = (bas || bit) ? `${bas || '—'}  /  ${bit || '—'}` : 'Tüm Hareketler';
+  const devir  = bas ? await inv('banka:devir', { hesap_id: b.id, tarih: bas }) : 0;
+  const kapanis = devir + toplamGiris - toplamCikis;
 
   document.getElementById('print-area').innerHTML = `
-    <div style="font-family:'Segoe UI',sans-serif;color:#000;padding:24px;max-width:820px;margin:0 auto">
+    <div style="font-family:'Times New Roman',Times,serif;color:#000;padding:24px;max-width:820px;margin:0 auto">
       <div style="text-align:center;border-bottom:2px solid #000;padding-bottom:12px;margin-bottom:16px">
         <div style="font-size:20px;font-weight:800;letter-spacing:2px">${FIRMA}</div>
         <div style="font-size:14px;font-weight:600;margin-top:4px">Banka Hesap Ekstresi</div>
@@ -3075,6 +3233,14 @@ async function printBankaEkstre() {
           </tr>
         </thead>
         <tbody>
+          ${bas ? `
+            <tr style="background:#eef3ff;font-weight:700">
+              <td style="border:1px solid #bbb;padding:4px 5px">${fmtDate(bas)}</td>
+              <td style="border:1px solid #bbb;padding:4px 5px">DEVİR</td>
+              <td colspan="3" style="border:1px solid #bbb;padding:4px 5px">Önceki dönemden devir</td>
+              <td style="border:1px solid #bbb;padding:4px 5px;text-align:right">${devir >= 0 ? fmtTutar(devir) : ''}</td>
+              <td style="border:1px solid #bbb;padding:4px 5px;text-align:right">${devir < 0 ? fmtTutar(Math.abs(devir)) : ''}</td>
+            </tr>` : ''}
           ${list.map((h, i) => `
             <tr style="background:${i % 2 === 0 ? '#fff' : '#f9f9f9'}">
               <td style="border:1px solid #bbb;padding:4px 5px">${fmtDate(h.tarih)}</td>
@@ -3097,6 +3263,11 @@ async function printBankaEkstre() {
             <td colspan="5" style="border:1px solid #bbb;padding:5px;text-align:right">Net (Giriş − Çıkış)</td>
             <td colspan="2" style="border:1px solid #bbb;padding:5px;text-align:right">${fmtTutar(toplamGiris - toplamCikis)} ${b.para_birimi}</td>
           </tr>
+          ${bas ? `
+          <tr style="background:#c9c9c9;font-weight:800">
+            <td colspan="5" style="border:1px solid #bbb;padding:5px;text-align:right">Dönem Sonu Bakiye (Devir + Net)</td>
+            <td colspan="2" style="border:1px solid #bbb;padding:5px;text-align:right">${fmtTutar(kapanis)} ${b.para_birimi}</td>
+          </tr>` : ''}
         </tfoot>
       </table>`}
       <div style="margin-top:30px;display:flex;justify-content:space-between;font-size:11px;color:#666;border-top:1px solid #ccc;padding-top:10px">
@@ -3115,7 +3286,7 @@ async function printHavaleFis(id) {
   if (!h) return;
   const b = S.secilenBanka;
   document.getElementById('print-area').innerHTML = `
-    <div style="font-family:'Segoe UI',sans-serif;color:#000;padding:32px;max-width:560px;margin:40px auto;border:1px solid #ccc;border-radius:8px">
+    <div style="font-family:'Times New Roman',Times,serif;color:#000;padding:32px;max-width:560px;margin:40px auto;border:1px solid #ccc;border-radius:8px">
       <div style="text-align:center;border-bottom:2px solid #000;padding-bottom:14px;margin-bottom:22px">
         <div style="font-size:22px;font-weight:800;letter-spacing:2px">${FIRMA}</div>
         <div style="font-size:15px;font-weight:700;margin-top:5px">HAVALE MAKBUZU</div>
@@ -3172,8 +3343,11 @@ async function openBankaEkle(hesap = null) {
   document.getElementById('ba-ad').value = hesap?.etiket ?? '';
   document.getElementById('ba-hesapno').value = hesap?.hesap_no ?? '';
   document.getElementById('ba-pb').value = hesap?.para_birimi ?? 'IQD';
-  document.getElementById('ba-bakiye').value = '';
-  document.getElementById('ba-bakiye-wrap').style.display = hesap ? 'none' : 'block';
+  const acilisVar = Number(hesap?.acilis) || 0;
+  document.getElementById('ba-bakiye').value = acilisVar ? fmtTutar(Math.abs(acilisVar)) : '';
+  document.getElementById('ba-acilis-yon').value = acilisVar < 0 ? 'eksi' : 'arti';
+  document.getElementById('ba-acilis-tarih').value =
+    hesap?.acilis_tarih || new Date().getFullYear() + '-01-01';
   if (hesap) {
     const opt = [...document.getElementById('ba-banka-sec').options]
       .find(o => o.value === hesap.banka_adi || o.text === hesap.banka_adi);
@@ -3203,11 +3377,17 @@ async function saveBankaHesap() {
     para_birimi: document.getElementById('ba-pb').value,
   };
 
+  const yon    = document.getElementById('ba-acilis-yon').value === 'eksi' ? -1 : 1;
+  const acilis = parseTutar('ba-bakiye') * yon;
+  const acilis_tarih = document.getElementById('ba-acilis-tarih').value;
+
   try {
     if (id) {
       await inv('banka:hesap:guncelle', { ...d, id: Number(id) });
+      await inv('banka:acilis:ayarla', { hesap_id: Number(id), tutar: acilis, tarih: acilis_tarih });
     } else {
-      d.bakiye = parseTutar('ba-bakiye');
+      d.bakiye = acilis;
+      d.acilis_tarih = acilis_tarih;
       await inv('banka:hesap:ekle', d);
     }
     closeModal('m-banka-ekle');
@@ -3273,7 +3453,7 @@ async function cariRaporPdf() {
 
   const content = `<style>
 @page{size:A4 portrait;margin:12mm}
-body{font-family:Arial,sans-serif;font-size:8.5px}
+body{font-family:'Times New Roman',Times,serif;font-size:8.5px}
 h1{font-size:14px;margin-bottom:3px}
 .sub{color:#555;font-size:9px;margin-bottom:12px}
 table{width:100%;border-collapse:collapse}
@@ -3339,8 +3519,21 @@ async function loadCariler() {
 }
 
 let _cariEkstreData = null;
+function ekstreTurLabel(h, en = true) {
+  const k = h.kaynak, t = h.tur;
+  let tr, e;
+  if (k === 'banka')       { tr = t === 'alacak' ? 'Gelen Havale'   : 'Giden Havale';  e = t === 'alacak' ? 'Transfer In'  : 'Transfer Out'; }
+  else if (k === 'kasa')   { tr = t === 'alacak' ? 'Nakit Tahsilat' : 'Nakit Ödeme';   e = t === 'alacak' ? 'Cash In'      : 'Cash Out'; }
+  else if (k === 'fatura') { tr = t === 'borc'   ? 'Fatura'         : 'Fatura İadesi'; e = t === 'borc'   ? 'Invoice'      : 'Invoice Credit'; }
+  else                     { tr = t === 'borc'   ? 'Borç'           : 'Alacak';        e = t === 'borc'   ? 'Debit'        : 'Credit'; }
+  return en ? tr + ' / ' + e : tr;
+}
+
 async function openEkstre(cari_id) {
-  const cari = S.cariler.find(c => c.id === cari_id);
+  // Bakiyeyi her zaman DB'den taze oku (önbellek eski kalabilir)
+  const cariler = await inv('cariler:getir');
+  S.cariler = cariler;
+  const cari = cariler.find(c => c.id === cari_id) || S.cariler.find(c => c.id === cari_id);
   const liste = await inv('cari:ekstre', cari_id);
   _cariEkstreData = { cari, liste };
 
@@ -3360,7 +3553,7 @@ async function openEkstre(cari_id) {
       ${liste.map(h => `
         <tr>
           <td>${fmtDate(h.tarih)}</td>
-          <td><span class="badge b-${h.tur}">${h.tur === 'borc' ? 'Borç' : 'Alacak'}</span></td>
+          <td><span class="badge b-${h.tur}">${ekstreTurLabel(h, false)}</span></td>
           <td class="${h.tur === 'alacak' ? 'amt-pos' : 'amt-neg'}">${fmt(h.tutar, h.para_birimi)}</td>
           <td>${h.para_birimi}</td>
           <td>${h.belge_no || '—'}</td>
@@ -3433,36 +3626,41 @@ async function cariEkstrePdf() {
   if (!_cariEkstreData) return;
   const { cari, liste } = _cariEkstreData;
   const bugun = fmtDate(today());
+  const fe = (v, pb) => {
+    const abs = Math.abs(v || 0);
+    const num = pb === 'USD' ? abs.toLocaleString('tr-TR', { minimumFractionDigits: 2 }) : abs.toLocaleString('tr-TR');
+    return (v < 0 ? '-' : '') + num + ' ' + pb;
+  };
   const rows = liste.length ? liste.map(h => `
     <tr>
       <td style="padding:6px 8px;border-bottom:1px solid #eee">${fmtDate(h.tarih)}</td>
-      <td style="padding:6px 8px;border-bottom:1px solid #eee">${h.tur === 'borc' ? 'Borç' : 'Alacak'}</td>
+      <td style="padding:6px 8px;border-bottom:1px solid #eee">${ekstreTurLabel(h)}</td>
       <td style="padding:6px 8px;border-bottom:1px solid #eee">${h.belge_no || '—'}</td>
       <td style="padding:6px 8px;border-bottom:1px solid #eee">${h.aciklama || '—'}</td>
-      <td style="padding:6px 8px;border-bottom:1px solid #eee;text-align:right;color:${h.tur === 'borc' ? '#dc2626' : '#16a34a'}">${h.tur === 'borc' ? '+' : '−'}${fmt(h.tutar, h.para_birimi)}</td>
+      <td style="padding:6px 8px;border-bottom:1px solid #eee;text-align:right;white-space:nowrap;font-size:9px;color:${h.tur === 'borc' ? '#dc2626' : '#16a34a'}">${h.tur === 'borc' ? '+' : '−'}${fe(h.tutar, h.para_birimi)}</td>
     </tr>`).join('') : '<tr><td colspan="5" style="padding:10px;color:#888">Hareket yok</td></tr>';
   const bakiyeSatir = (lbl, v, pb) => v !== 0
-    ? `<tr><td style="padding:5px 8px">${lbl} (${pb})</td><td style="padding:5px 8px;text-align:right;font-weight:700;color:${v>0?'#dc2626':'#16a34a'}">${fmt(Math.abs(v),pb)} ${v>0?'(borçlu)':'(alacaklı)'}</td></tr>` : '';
+    ? `<tr><td style="padding:5px 8px">${lbl} (${pb})</td><td style="padding:5px 8px;text-align:right;font-weight:700;color:${v>0?'#dc2626':'#16a34a'}">${fe(Math.abs(v),pb)} ${v>0?'(borçlu / debit)':'(alacaklı / credit)'}</td></tr>` : '';
   const html = `
-    <div style="padding:30px 36px;font-family:'Segoe UI',sans-serif;color:#111">
+    <div style="padding:30px 36px;font-family:'Times New Roman',Times,serif;color:#111">
       <div style="display:flex;justify-content:space-between;align-items:flex-end;border-bottom:3px solid #111;padding-bottom:10px;margin-bottom:12px">
         <div><div style="font-size:22px;font-weight:800">${FIRMA}</div>
-          <div style="font-size:13px;color:#666">Cari Hesap Ekstresi</div></div>
-        <div style="text-align:right;font-size:12px;color:#666">Tarih: ${bugun}</div>
+          <div style="font-size:13px;color:#666">Cari Hesap Ekstresi / Account Statement</div></div>
+        <div style="text-align:right;font-size:12px;color:#666">Tarih / Date: ${bugun}</div>
       </div>
-      <div style="font-size:16px;font-weight:700">${cari.ad}</div>
-      <div style="font-size:12px;color:#666;margin-bottom:14px">${cari.telefon || ''} ${cari.adres ? '· ' + cari.adres : ''}</div>
-      <table style="width:100%;border-collapse:collapse;font-size:12px;margin-bottom:14px">
+      <div style="font-size:14px;font-weight:700">${cari.ad}</div>
+      <div style="font-size:11px;color:#666;margin-bottom:12px">${cari.telefon || ''} ${cari.adres ? '· ' + cari.adres : ''}</div>
+      <table style="width:100%;border-collapse:collapse;font-size:10px;margin-bottom:14px">
         <thead><tr style="background:#f3f3f3">
-          <th style="padding:6px 8px;text-align:left">Tarih</th><th style="padding:6px 8px;text-align:left">Tür</th>
-          <th style="padding:6px 8px;text-align:left">Belge</th><th style="padding:6px 8px;text-align:left">Açıklama</th>
-          <th style="padding:6px 8px;text-align:right">Tutar</th>
+          <th style="padding:6px 8px;text-align:left">Tarih / Date</th><th style="padding:6px 8px;text-align:left">Tür / Type</th>
+          <th style="padding:6px 8px;text-align:left">Belge / Document</th><th style="padding:6px 8px;text-align:left">Açıklama / Description</th>
+          <th style="padding:6px 8px;text-align:right">Tutar / Amount</th>
         </tr></thead><tbody>${rows}</tbody>
       </table>
-      <table style="width:320px;margin-left:auto;border-collapse:collapse;font-size:13px;border-top:2px solid #111">
-        ${bakiyeSatir('Bakiye', cari.bakiye_IQD, 'IQD')}
-        ${bakiyeSatir('Bakiye', cari.bakiye_USD, 'USD')}
-        ${cari.bakiye_IQD===0 && cari.bakiye_USD===0 ? '<tr><td style="padding:5px 8px;color:#888" colspan="2">Bakiye sıfır</td></tr>' : ''}
+      <table style="width:320px;margin-left:auto;border-collapse:collapse;font-size:11px;border-top:2px solid #111">
+        ${bakiyeSatir('Bakiye / Balance', cari.bakiye_IQD, 'IQD')}
+        ${bakiyeSatir('Bakiye / Balance', cari.bakiye_USD, 'USD')}
+        ${cari.bakiye_IQD===0 && cari.bakiye_USD===0 ? '<tr><td style="padding:5px 8px;color:#888" colspan="2">Bakiye sıfır / Zero balance</td></tr>' : ''}
       </table>
     </div>`;
   await inv('print:pdf', html);
@@ -3535,7 +3733,7 @@ async function projelerRaporPdf() {
     </tr>`).join('');
   const content = `<style>
 @page{size:A4 portrait;margin:12mm}
-body{font-family:Arial,sans-serif;font-size:9px}
+body{font-family:'Times New Roman',Times,serif;font-size:9px}
 h1{font-size:13px;margin-bottom:3px}
 .sub{color:#555;font-size:9px;margin-bottom:12px}
 table{width:100%;border-collapse:collapse}
@@ -3968,7 +4166,7 @@ async function buildKesifHtml(rows, tur, projeAd) {
   }).join('');
 
   return `
-    <div style="padding:30px 36px;font-family:'Segoe UI',sans-serif;color:#111">
+    <div style="padding:30px 36px;font-family:'Times New Roman',Times,serif;color:#111">
       <div style="display:flex;justify-content:space-between;align-items:flex-end;border-bottom:3px solid #111;padding-bottom:10px;margin-bottom:12px">
         <div><div style="font-size:22px;font-weight:800">${FIRMA}</div>
           <div style="font-size:13px;color:#666">${turAd} Keşfi</div></div>
@@ -4029,7 +4227,7 @@ async function ozetRaporPdf() {
   const butceToplam = malzemeGenelToplam + iscilikGenelToplam;
 
   const html = `
-    <div style="font-family:Arial,sans-serif;font-size:11pt;padding:30px">
+    <div style="font-family:'Times New Roman',Times,serif;font-size:11pt;padding:30px">
       <h2 style="text-align:center;margin-bottom:30px">${p.ad} — Keşif Özeti</h2>
       <p style="text-align:center;color:#666;margin-bottom:20px">${bugun}</p>
 
@@ -4087,7 +4285,7 @@ async function projeDetayPdf() {
   }).join('') : '<tr><td colspan="4" style="padding:10px;color:#888">Hareket yok</td></tr>';
 
   const html = `
-    <div style="padding:30px 36px;font-family:'Segoe UI',sans-serif;color:#111">
+    <div style="padding:30px 36px;font-family:'Times New Roman',Times,serif;color:#111">
       <div style="display:flex;justify-content:space-between;align-items:flex-end;border-bottom:3px solid #111;padding-bottom:10px;margin-bottom:12px">
         <div><div style="font-size:22px;font-weight:800">${FIRMA}</div>
           <div style="font-size:13px;color:#666">Proje Kâr/Zarar Raporu</div></div>
@@ -4277,10 +4475,14 @@ function renderFaturaKalemler() {
               <button type="button" onclick="openStokSec(${i})" class="btn btn-sm" style="padding:2px 8px;flex-shrink:0">Seç</button>
             </td>
             <td style="padding:5px 6px">
-              <input id="fk-aciklama-${i}" type="text" value="${k.aciklama}"
-                oninput="updateFaturaToplam()"
-                placeholder="Product / Service"
-                style="width:100%;background:transparent;border:none;color:var(--text);padding:5px 4px;font-size:13px;font-family:inherit;outline:none">
+              <div style="display:flex;align-items:center;gap:4px">
+                <input id="fk-aciklama-${i}" type="text" value="${k.aciklama}"
+                  oninput="updateFaturaToplam()"
+                  placeholder="Product / Service (Türkçe yaz → F9)"
+                  style="flex:1;background:transparent;border:none;color:var(--text);padding:5px 4px;font-size:13px;font-family:inherit;outline:none">
+                <button type="button" onclick="cevirInput('fk-aciklama-${i}')" title="Türkçe → İngilizce (F9)"
+                  style="flex-shrink:0;padding:2px 7px;font-size:10px;cursor:pointer;border:1px solid var(--border,#ccc);border-radius:4px;background:var(--surface,#f3f3f3);color:var(--text)">⇄EN</button>
+              </div>
             </td>
             <td style="padding:5px 6px">
               <input id="fk-marka-${i}" type="text" value="${k.marka || ''}"
@@ -4521,7 +4723,7 @@ async function faturaListeRaporPdf() {
   const turLabel = tur==='satis'?'Satış Faturaları':tur==='alis'?'Alış Faturaları':tur==='irsaliye'?'İrsaliyeler':'Tüm Faturalar & İrsaliyeler';
   const content = `<style>
 @page{size:A4 portrait;margin:12mm}
-body{font-family:Arial,sans-serif;font-size:8.5px}
+body{font-family:'Times New Roman',Times,serif;font-size:8.5px}
 h1{font-size:13px;margin-bottom:3px}
 .sub{color:#555;font-size:9px;margin-bottom:12px}
 table{width:100%;border-collapse:collapse}
@@ -4601,7 +4803,7 @@ async function printFatura(id) {
   const thStyle   = 'padding:3px 6px;text-align:center;font-size:8.5px;font-weight:700;letter-spacing:.3px';
 
   document.getElementById('print-area').innerHTML = `
-    <div style="font-family:'Times New Roman',Times,serif;color:#000;padding:22px 26px;max-width:760px;margin:0 auto;border:1px solid #000;min-height:1050px;display:flex;flex-direction:column;position:relative;overflow:hidden">
+    <div style="font-family:Arial,Helvetica,sans-serif;color:#000;padding:22px 26px;max-width:760px;margin:0 auto;border:4px double #000;min-height:1050px;display:flex;flex-direction:column;position:relative;overflow:hidden">
 
       <!-- ── HEADER ── -->
       <div style="margin-bottom:12px">
@@ -4622,24 +4824,26 @@ async function printFatura(id) {
             </td>
             <!-- Sağ: İletişim + Tarih -->
             <td style="width:58%;vertical-align:top;text-align:right">
-              <div style="font-family:Arial,sans-serif;font-size:9px;line-height:1.85;color:#444;margin-bottom:8px">
-                <div><b style="color:#000">Address :</b> Justice Tower 23, Floor No: 27 Erbil / IRAQ</div>
-                <div><b style="color:#000">Mobile &nbsp;:</b> +964 750 321 0101 &nbsp; · &nbsp; +964 750 424 1497</div>
-                <div><b style="color:#000">Web &nbsp;&nbsp;&nbsp;&nbsp;:</b> www.albrustech.com</div>
-                <div><b style="color:#000">E-mail &nbsp;:</b> burhan.arslan@albrustech.com</div>
-                <div style="padding-left:62px">kamuran.ebiri@albrustech.com</div>
+              <div style="font-family:Arial,sans-serif;font-size:9px;color:#000;margin-bottom:8px">
+                <table style="border-collapse:collapse;margin-left:auto;line-height:1.8;text-align:left">
+                  <tr><td style="font-weight:700;padding-right:16px;vertical-align:top">Address</td><td>Justice Tower 23. Floor No: 27 Erbil/ IRAQ</td></tr>
+                  <tr><td style="font-weight:700;padding-right:16px">Mobile</td><td>+9647503210101 +9647504241497</td></tr>
+                  <tr><td style="font-weight:700;padding-right:16px">Web</td><td>www.albrustech.com</td></tr>
+                  <tr><td style="font-weight:700;padding-right:16px">E-mail</td><td>kamuran.ebiri@albrustech.com</td></tr>
+                  <tr><td style="font-weight:700;padding-right:16px">E-mail</td><td>burhan.arslan@albrustech.com</td></tr>
+                </table>
               </div>
               <div style="font-family:Arial,sans-serif;font-size:9px;line-height:1.85;color:#444;text-align:right">
-                <div><b style="color:#000">Date &nbsp;&nbsp;:</b> ${fmtDate(f.tarih)}</div>
-                <div><b style="color:#000">Serial :</b> ${f.fatura_no}</div>
+                <div><b style="color:#000">DATE &nbsp;&nbsp;:</b> ${fmtDate(f.tarih).replace(/\//g, '.')}</div>
+                <div><b style="color:#000">SERİAL :</b> ${f.fatura_no}</div>
               </div>
             </td>
           </tr>
         </table>
 
         <!-- INVOICE bandı -->
-        <div style="background:#1a1a2e;color:#fff;text-align:center;padding:7px 0;font-family:Arial,sans-serif;font-size:11px;font-weight:700;letter-spacing:6px">
-          I N V O I C E
+        <div style="background:#000;color:#fff;text-align:center;padding:7px 0;font-family:Arial,sans-serif;font-size:13px;font-weight:700;letter-spacing:3px">
+          İNVOİCE
         </div>
       </div>
 
@@ -4670,10 +4874,10 @@ async function printFatura(id) {
             <th style="${thStyle};text-align:center;width:38px">S.NO</th>
             <th style="${thStyle};text-align:left">PRODUCT OR SERVICE DESCRIPTION</th>
             <th style="${thStyle};width:65px">BRAND</th>
-            <th style="${thStyle};text-align:right;width:60px">QUANTITY</th>
-            <th style="${thStyle};width:48px">UNIT</th>
-            <th style="${thStyle};text-align:right;width:115px">UNIT PRICE</th>
-            <th style="${thStyle};text-align:right;width:115px">TOTAL PRICE</th>
+            <th style="${thStyle};text-align:right;width:60px">QUANTİTY</th>
+            <th style="${thStyle};width:48px">UNİT</th>
+            <th style="${thStyle};text-align:right;width:115px">UNİT PRİCE</th>
+            <th style="${thStyle};text-align:right;width:115px">TOTAL PRİCE</th>
           </tr>
         </thead>
         <tbody>
@@ -4684,8 +4888,8 @@ async function printFatura(id) {
               <td style="${cellStyle};text-align:center">${k.marka || ''}</td>
               <td style="${cellStyle};text-align:right;padding-right:12px">${k.miktar}</td>
               <td style="${cellStyle};text-align:center">${k.birim || 'Pcs'}</td>
-              <td style="${cellStyle};text-align:right;font-family:'Times New Roman',serif;font-size:9.5px">${pb} ${fmtTutar(k.birim_fiyat)}.00</td>
-              <td style="${cellStyle};text-align:right;font-family:'Times New Roman',serif;font-size:9.5px">${pb} ${fmtTutar(k.toplam)}.00</td>
+              <td style="${cellStyle};text-align:right;font-family:Arial,Helvetica,sans-serif;font-size:9.5px">${pb} ${fmtTutar(k.birim_fiyat)},00</td>
+              <td style="${cellStyle};text-align:right;font-family:Arial,Helvetica,sans-serif;font-size:9.5px">${pb} ${fmtTutar(k.toplam)},00</td>
             </tr>
           `).join('')}
         </tbody>
@@ -4697,24 +4901,23 @@ async function printFatura(id) {
         <div style="font-size:10px;max-width:340px">
           <div style="font-size:8.5px;color:#666;margin-bottom:2px">Total (by Text)</div>
           <div style="font-style:italic;font-weight:600">${numToWords(grandTotal)} ${pb}</div>
-          ${f.aciklama ? `<div style="margin-top:8px;font-size:9px;color:#555"><b>Note:</b> ${f.aciklama}</div>` : ''}
         </div>
         <table style="font-size:10.5px;min-width:260px">
           <tr>
             <td style="padding:3px 14px 3px 0;color:#444">TOTAL</td>
-            <td style="text-align:right;padding:3px 0;font-weight:600;font-family:'Times New Roman',serif;font-size:9.5px">${pb} ${fmtTutar(f.toplam)}.00</td>
+            <td style="text-align:right;padding:3px 0;font-weight:600;font-family:Arial,Helvetica,sans-serif;font-size:9.5px">${pb} ${fmtTutar(f.toplam)},00</td>
           </tr>
           <tr>
-            <td style="padding:3px 14px 3px 0;color:#444">DISCOUNT</td>
-            <td style="text-align:right;padding:3px 0;font-family:'Times New Roman',serif;font-size:9.5px">${indirim ? pb+' '+fmtTutar(indirim)+'.00' : '—'}</td>
+            <td style="padding:3px 14px 3px 0;color:#444">DİSCOUNT</td>
+            <td style="text-align:right;padding:3px 0;font-family:Arial,Helvetica,sans-serif;font-size:9.5px">${indirim ? pb+' '+fmtTutar(indirim)+',00' : '—'}</td>
           </tr>
           <tr>
             <td style="padding:3px 14px 3px 0;color:#444">SUBTOTAL</td>
-            <td style="text-align:right;padding:3px 0;font-weight:600;font-family:'Times New Roman',serif;font-size:9.5px">${pb} ${fmtTutar(grandTotal)}.00</td>
+            <td style="text-align:right;padding:3px 0;font-weight:600;font-family:Arial,Helvetica,sans-serif;font-size:9.5px">${pb} ${fmtTutar(grandTotal)},00</td>
           </tr>
           <tr style="border-top:1px solid #000">
             <td style="padding:5px 14px 3px 0;font-weight:800;font-size:11px">GRAND TOTAL</td>
-            <td style="text-align:right;padding:5px 0;font-weight:800;font-size:10.5px;font-family:'Times New Roman',serif">${pb} ${fmtTutar(grandTotal)}.00</td>
+            <td style="text-align:right;padding:5px 0;font-weight:800;font-size:10.5px;font-family:Arial,Helvetica,sans-serif">${pb} ${fmtTutar(grandTotal)},00</td>
           </tr>
         </table>
       </div>
@@ -4748,8 +4951,8 @@ async function printIrsaliye(id) {
       <td style="${cellStyle};text-align:center">${k.marka||''}</td>
       <td style="${cellStyle};text-align:right;padding-right:12px">${k.miktar}</td>
       <td style="${cellStyle};text-align:center">${k.birim||'Pcs'}</td>
-      <td style="${cellStyle};text-align:right;font-family:'Times New Roman',serif;font-size:9.5px">${pb} ${fmtTutar(k.birim_fiyat)}.00</td>
-      <td style="${cellStyle};text-align:right;font-family:'Times New Roman',serif;font-size:9.5px">${pb} ${fmtTutar(k.toplam)}.00</td>
+      <td style="${cellStyle};text-align:right;font-family:Arial,Helvetica,sans-serif;font-size:9.5px">${pb} ${fmtTutar(k.birim_fiyat)},00</td>
+      <td style="${cellStyle};text-align:right;font-family:Arial,Helvetica,sans-serif;font-size:9.5px">${pb} ${fmtTutar(k.toplam)},00</td>
     </tr>`).join('');
 
   const logoSvg = _logoDataUri
@@ -4757,7 +4960,7 @@ async function printIrsaliye(id) {
     : `<svg width="50" height="70" viewBox="0 0 56 80" xmlns="http://www.w3.org/2000/svg"><text x="28" y="50" font-family="Arial Black" font-weight="900" font-size="24" fill="#000" text-anchor="middle">A</text></svg>`;
 
   document.getElementById('print-area').innerHTML = `
-    <div style="font-family:'Times New Roman',Times,serif;color:#000;padding:22px 26px;max-width:760px;margin:0 auto;border:1px solid #000;min-height:1050px;display:flex;flex-direction:column;position:relative;overflow:hidden">
+    <div style="font-family:Arial,Helvetica,sans-serif;color:#000;padding:22px 26px;max-width:760px;margin:0 auto;border:4px double #000;min-height:1050px;display:flex;flex-direction:column;position:relative;overflow:hidden">
 
       <div style="margin-bottom:12px">
         ${isSatis ? `
@@ -4775,11 +4978,14 @@ async function printIrsaliye(id) {
               </table>
             </td>
             <td style="width:58%;vertical-align:top;text-align:right">
-              <div style="font-family:Arial,sans-serif;font-size:9px;line-height:1.85;color:#444;margin-bottom:8px">
-                <div><b style="color:#000">Address :</b> Justice Tower 23, Floor No: 27 Erbil / IRAQ</div>
-                <div><b style="color:#000">Mobile &nbsp;:</b> +964 750 321 0101 &nbsp;·&nbsp; +964 750 424 1497</div>
-                <div><b style="color:#000">Web &nbsp;&nbsp;&nbsp;&nbsp;:</b> www.albrustech.com</div>
-                <div><b style="color:#000">E-mail &nbsp;:</b> burhan.arslan@albrustech.com</div>
+              <div style="font-family:Arial,sans-serif;font-size:9px;color:#000;margin-bottom:8px">
+                <table style="border-collapse:collapse;margin-left:auto;line-height:1.8;text-align:left">
+                  <tr><td style="font-weight:700;padding-right:16px;vertical-align:top">Address</td><td>Justice Tower 23. Floor No: 27 Erbil/ IRAQ</td></tr>
+                  <tr><td style="font-weight:700;padding-right:16px">Mobile</td><td>+9647503210101 +9647504241497</td></tr>
+                  <tr><td style="font-weight:700;padding-right:16px">Web</td><td>www.albrustech.com</td></tr>
+                  <tr><td style="font-weight:700;padding-right:16px">E-mail</td><td>kamuran.ebiri@albrustech.com</td></tr>
+                  <tr><td style="font-weight:700;padding-right:16px">E-mail</td><td>burhan.arslan@albrustech.com</td></tr>
+                </table>
               </div>
               <div style="font-family:Arial,sans-serif;font-size:9px;line-height:1.85;color:#444;text-align:right">
                 <div><b style="color:#000">Date &nbsp;&nbsp;:</b> ${fmtDate(f.tarih)}</div>
@@ -4833,7 +5039,7 @@ async function printIrsaliye(id) {
         <table style="font-size:10.5px;min-width:220px">
           <tr style="border-top:1px solid #000">
             <td style="padding:5px 14px 3px 0;font-weight:800;font-size:11px">TOPLAM</td>
-            <td style="text-align:right;padding:5px 0;font-weight:800;font-size:10.5px;font-family:'Times New Roman',serif">${pb} ${fmtTutar(f.toplam)}.00</td>
+            <td style="text-align:right;padding:5px 0;font-weight:800;font-size:10.5px;font-family:Arial,Helvetica,sans-serif">${pb} ${fmtTutar(f.toplam)},00</td>
           </tr>
         </table>
       </div>
@@ -4858,7 +5064,7 @@ async function printFaturaAlis(f) {
   const thStyle   = 'padding:3px 6px;text-align:center;font-size:8.5px;font-weight:700;letter-spacing:.3px';
 
   document.getElementById('print-area').innerHTML = `
-    <div style="font-family:'Times New Roman',Times,serif;color:#000;padding:22px 26px;max-width:760px;margin:0 auto;border:1px solid #000;min-height:1050px;display:flex;flex-direction:column">
+    <div style="font-family:Arial,Helvetica,sans-serif;color:#000;padding:22px 26px;max-width:760px;margin:0 auto;border:4px double #000;min-height:1050px;display:flex;flex-direction:column">
 
       <!-- HEADER -->
       <div style="margin-bottom:12px">
@@ -4889,10 +5095,10 @@ async function printFaturaAlis(f) {
             <th style="${thStyle};text-align:center;width:38px">S.NO</th>
             <th style="${thStyle};text-align:left">PRODUCT OR SERVICE DESCRIPTION</th>
             <th style="${thStyle};width:65px">BRAND</th>
-            <th style="${thStyle};text-align:right;width:60px">QUANTITY</th>
-            <th style="${thStyle};width:48px">UNIT</th>
-            <th style="${thStyle};text-align:right;width:115px">UNIT PRICE</th>
-            <th style="${thStyle};text-align:right;width:115px">TOTAL PRICE</th>
+            <th style="${thStyle};text-align:right;width:60px">QUANTİTY</th>
+            <th style="${thStyle};width:48px">UNİT</th>
+            <th style="${thStyle};text-align:right;width:115px">UNİT PRİCE</th>
+            <th style="${thStyle};text-align:right;width:115px">TOTAL PRİCE</th>
           </tr>
         </thead>
         <tbody>
@@ -4903,8 +5109,8 @@ async function printFaturaAlis(f) {
               <td style="${cellStyle};text-align:center">${k.marka || ''}</td>
               <td style="${cellStyle};text-align:right;padding-right:12px">${k.miktar}</td>
               <td style="${cellStyle};text-align:center">${k.birim || 'Pcs'}</td>
-              <td style="${cellStyle};text-align:right;font-family:'Times New Roman',serif;font-size:9.5px">${pb} ${fmtTutar(k.birim_fiyat)}.00</td>
-              <td style="${cellStyle};text-align:right;font-family:'Times New Roman',serif;font-size:9.5px">${pb} ${fmtTutar(k.toplam)}.00</td>
+              <td style="${cellStyle};text-align:right;font-family:Arial,Helvetica,sans-serif;font-size:9.5px">${pb} ${fmtTutar(k.birim_fiyat)},00</td>
+              <td style="${cellStyle};text-align:right;font-family:Arial,Helvetica,sans-serif;font-size:9.5px">${pb} ${fmtTutar(k.toplam)},00</td>
             </tr>
           `).join('')}
         </tbody>
@@ -4916,24 +5122,23 @@ async function printFaturaAlis(f) {
         <div style="font-size:10px;max-width:340px">
           <div style="font-size:8.5px;color:#666;margin-bottom:2px">Total (by Text)</div>
           <div style="font-style:italic;font-weight:600">${numToWords(grandTotal)} ${pb}</div>
-          ${f.aciklama ? `<div style="margin-top:8px;font-size:9px;color:#555"><b>Note:</b> ${f.aciklama}</div>` : ''}
         </div>
         <table style="font-size:10.5px;min-width:260px">
           <tr>
             <td style="padding:3px 14px 3px 0;color:#444">TOTAL</td>
-            <td style="text-align:right;padding:3px 0;font-weight:600;font-family:'Times New Roman',serif;font-size:9.5px">${pb} ${fmtTutar(f.toplam)}.00</td>
+            <td style="text-align:right;padding:3px 0;font-weight:600;font-family:Arial,Helvetica,sans-serif;font-size:9.5px">${pb} ${fmtTutar(f.toplam)},00</td>
           </tr>
           <tr>
-            <td style="padding:3px 14px 3px 0;color:#444">DISCOUNT</td>
-            <td style="text-align:right;padding:3px 0;font-family:'Times New Roman',serif;font-size:9.5px">${indirim ? pb+' '+fmtTutar(indirim)+'.00' : '—'}</td>
+            <td style="padding:3px 14px 3px 0;color:#444">DİSCOUNT</td>
+            <td style="text-align:right;padding:3px 0;font-family:Arial,Helvetica,sans-serif;font-size:9.5px">${indirim ? pb+' '+fmtTutar(indirim)+',00' : '—'}</td>
           </tr>
           <tr>
             <td style="padding:3px 14px 3px 0;color:#444">SUBTOTAL</td>
-            <td style="text-align:right;padding:3px 0;font-weight:600;font-family:'Times New Roman',serif;font-size:9.5px">${pb} ${fmtTutar(grandTotal)}.00</td>
+            <td style="text-align:right;padding:3px 0;font-weight:600;font-family:Arial,Helvetica,sans-serif;font-size:9.5px">${pb} ${fmtTutar(grandTotal)},00</td>
           </tr>
           <tr style="border-top:1px solid #000">
             <td style="padding:5px 14px 3px 0;font-weight:800;font-size:11px">GRAND TOTAL</td>
-            <td style="text-align:right;padding:5px 0;font-weight:800;font-size:10.5px;font-family:'Times New Roman',serif">${pb} ${fmtTutar(grandTotal)}.00</td>
+            <td style="text-align:right;padding:5px 0;font-weight:800;font-size:10.5px;font-family:Arial,Helvetica,sans-serif">${pb} ${fmtTutar(grandTotal)},00</td>
           </tr>
         </table>
       </div>
@@ -5361,7 +5566,7 @@ async function stoklarRaporPdf() {
   const degerSatir = Object.entries(degerTop).filter(([,v])=>v>0)
     .map(([pb,v]) => `Toplam stok değeri (${pb}): <b>${fmtTutar(Math.round(v))} ${pb}</b>`).join(' &nbsp;·&nbsp; ');
   const html = `
-    <div style="padding:30px 36px;font-family:'Segoe UI',sans-serif;color:#111">
+    <div style="padding:30px 36px;font-family:'Times New Roman',Times,serif;color:#111">
       <div style="display:flex;justify-content:space-between;align-items:flex-end;border-bottom:3px solid #111;padding-bottom:10px;margin-bottom:14px">
         <div><div style="font-size:22px;font-weight:800">${FIRMA}</div>
           <div style="font-size:13px;color:#666">Stok Durum Raporu</div></div>
@@ -5451,7 +5656,7 @@ async function stokHareketlerPdf() {
 
   const content = `<style>
 @page{size:A4 portrait;margin:12mm}
-body{font-family:Arial,sans-serif;font-size:8.5px}
+body{font-family:'Times New Roman',Times,serif;font-size:8.5px}
 h1{font-size:13px;margin-bottom:3px}
 .sub{color:#555;font-size:9px;margin-bottom:12px}
 table{width:100%;border-collapse:collapse}
@@ -5735,7 +5940,7 @@ async function maasOdemeRaporPdf() {
 
   const content = `<style>
 @page{size:A4 portrait;margin:12mm}
-body{font-family:Arial,sans-serif;font-size:8.5px}
+body{font-family:'Times New Roman',Times,serif;font-size:8.5px}
 h1{font-size:13px;margin-bottom:3px}
 .sub{color:#555;font-size:9px;margin-bottom:12px}
 table{width:100%;border-collapse:collapse}
@@ -6264,7 +6469,7 @@ async function personelEkstrePdf() {
     <style>
       @page { size: A4; margin: 12mm; }
       * { box-sizing: border-box; }
-      body { font-family: 'Segoe UI', Arial, sans-serif; color: #111; }
+      body { font-family: 'Times New Roman', Times, serif; color: #111; }
       .ek-tab { width: 100%; border-collapse: collapse; font-size: ${fs}px; }
       .ek-tab th, .ek-tab td { padding: ${pad}; border-bottom: 1px solid #eee; }
       .ek-tab thead th { background: #f3f3f3; border-bottom: 1px solid #ccc; }
@@ -6305,7 +6510,7 @@ async function bordroPdf(odemeId) {
   const sat = (et, dv, renk) => `<tr><td style="padding:7px 10px;border-bottom:1px solid #eee">${et}</td>
     <td style="padding:7px 10px;border-bottom:1px solid #eee;text-align:right;font-weight:600;color:${renk||'#111'}">${dv}</td></tr>`;
   const html = `
-    <div style="padding:34px 40px;font-family:'Segoe UI',sans-serif;color:#111;max-width:640px;margin:0 auto">
+    <div style="padding:34px 40px;font-family:'Times New Roman',Times,serif;color:#111;max-width:640px;margin:0 auto">
       <div style="display:flex;justify-content:space-between;align-items:flex-end;border-bottom:3px solid #111;padding-bottom:12px;margin-bottom:18px">
         <div><div style="font-size:24px;font-weight:800">${FIRMA}</div>
           <div style="font-size:13px;color:#666">Maaş Pusulası / Bordro</div></div>
@@ -6672,7 +6877,7 @@ async function topluPuantajPdf() {
 
   const content = `<style>
 @page{size:A4 landscape;margin:8mm}
-body{font-family:Arial,sans-serif;font-size:8px}
+body{font-family:'Times New Roman',Times,serif;font-size:8px}
 h1{font-size:13px;margin-bottom:4px}
 .sub{color:#555;font-size:9px;margin-bottom:12px}
 table{width:100%;border-collapse:collapse;margin-bottom:14px}
@@ -7157,7 +7362,7 @@ async function tpPdf() {
 
   const content = `<style>
 @page{size:A4 landscape;margin:8mm}
-body{font-family:Arial,sans-serif;font-size:6px}
+body{font-family:'Times New Roman',Times,serif;font-size:6px}
 h1{font-size:11px;margin-bottom:2px}
 .sub{color:#555;font-size:7px;margin-bottom:8px}
 table{width:100%;border-collapse:collapse;margin-bottom:14px}
@@ -7326,7 +7531,7 @@ async function ortakHareketRaporPdf() {
     : 'TÜM ORTAK HAREKETLERİ';
   const content = `<style>
 @page{size:A4 portrait;margin:12mm}
-body{font-family:Arial,sans-serif;font-size:8.5px}
+body{font-family:'Times New Roman',Times,serif;font-size:8.5px}
 h1{font-size:13px;margin-bottom:3px}
 .sub{color:#555;font-size:9px;margin-bottom:12px}
 table{width:100%;border-collapse:collapse}
@@ -9364,7 +9569,7 @@ async function yaslandirmaPdf() {
         </tr></thead><tbody>${rows}</tbody></table>`;
   }
   const html = `
-    <div style="padding:30px 36px;font-family:'Segoe UI',sans-serif;color:#111">
+    <div style="padding:30px 36px;font-family:'Times New Roman',Times,serif;color:#111">
       <div style="display:flex;justify-content:space-between;align-items:flex-end;border-bottom:3px solid #111;padding-bottom:10px;margin-bottom:8px">
         <div><div style="font-size:22px;font-weight:800">${FIRMA}</div><div style="font-size:13px;color:#666">Vade / Yaşlandırma Raporu</div></div>
         <div style="text-align:right;font-size:12px;color:#666">Tarih: ${bugun}</div>
@@ -9398,7 +9603,7 @@ async function kategoriRaporPdf() {
     `<tr><td style="padding:6px 10px;border-bottom:1px solid #eee">${x.kat}</td>
      <td style="padding:6px 10px;border-bottom:1px solid #eee;text-align:right;color:${renk};font-weight:600">${fmt(Math.round(x.v), x.pb)}</td></tr>`).join('') || `<tr><td colspan="2" style="padding:8px 10px;color:#888">Kayıt yok</td></tr>`;
   const html = `
-    <div style="padding:30px 36px;font-family:'Segoe UI',sans-serif;color:#111;max-width:680px;margin:0 auto">
+    <div style="padding:30px 36px;font-family:'Times New Roman',Times,serif;color:#111;max-width:680px;margin:0 auto">
       <div style="display:flex;justify-content:space-between;align-items:flex-end;border-bottom:3px solid #111;padding-bottom:10px;margin-bottom:14px">
         <div><div style="font-size:22px;font-weight:800">${FIRMA}</div><div style="font-size:13px;color:#666">Gelir-Gider Kategori Raporu</div></div>
         <div style="text-align:right;font-size:12px;color:#666">${bas||'—'} / ${bit||'—'}</div>
@@ -9572,7 +9777,7 @@ async function cekRaporPdf() {
     </tr>`;
   }).join('');
   const html = `
-    <div style="padding:30px 36px;font-family:'Segoe UI',sans-serif;color:#111">
+    <div style="padding:30px 36px;font-family:'Times New Roman',Times,serif;color:#111">
       <div style="display:flex;justify-content:space-between;align-items:flex-end;border-bottom:3px solid #111;padding-bottom:10px;margin-bottom:14px">
         <div><div style="font-size:22px;font-weight:800">${FIRMA}</div><div style="font-size:13px;color:#666">Çek / Senet Listesi</div></div>
         <div style="text-align:right;font-size:12px;color:#666">Tarih: ${bugun} · ${liste.length} kayıt</div>
@@ -9735,7 +9940,7 @@ async function genelMaliRaporPdf() {
     : `<tr><td colspan="3" style="padding:8px 10px;color:#888">Kritik seviyede stok yok</td></tr>`;
 
   const html = `
-    <div style="padding:30px 36px;font-family:'Segoe UI',sans-serif;color:#111;max-width:760px;margin:0 auto">
+    <div style="padding:30px 36px;font-family:'Times New Roman',Times,serif;color:#111;max-width:760px;margin:0 auto">
       <div style="display:flex;justify-content:space-between;align-items:flex-end;border-bottom:3px solid #111;padding-bottom:12px;margin-bottom:6px">
         <div><div style="font-size:26px;font-weight:800;letter-spacing:1px">${FIRMA}</div>
           <div style="font-size:13px;color:#666">Genel Mali Durum Raporu</div></div>
@@ -10445,7 +10650,7 @@ async function ozetRaporPdf() {
   const katPlaniItems = katPlaniData.items || [];
 
   const html = `
-    <div style="font-family:Arial;margin:20px;color:#333">
+    <div style="font-family:'Times New Roman',Times,serif;margin:20px;color:#333">
       <h1 style="text-align:center;color:#2c3e50">PROJE KESFİ ÖZET RAPORU</h1>
       <p style="text-align:center;font-size:12px;color:#666">
         Proje: <strong>${_projeDetayAktif.ad}</strong> |

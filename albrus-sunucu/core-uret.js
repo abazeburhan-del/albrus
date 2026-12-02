@@ -9,7 +9,7 @@ const src = fs.readFileSync(path.join(__dirname, '..', 'albrus-firma', 'main.js'
 // Electron'a özgü (sunucuda çalışamaz) — atlanır; istemci bunları yerelde çağırır
 const ELECTRON = new Set(['print:pdf', 'export:xls', 'xlsx:onizle', 'win:focus', 'win:focus-force',
   'db:konum', 'db:yedekle', 'db:geri-yukle', 'lisans:durum', 'lisans:aktiflestir',
-  'whatsapp:klasor:sec', 'whatsapp:duzenle', 'whatsapp:klasor:ac']);
+  'whatsapp:klasor:sec', 'whatsapp:duzenle', 'whatsapp:klasor:ac', 'ceviri:online']);
 
 // String/yorum-duyarlı: idx'teki '(' ile eşleşen ')' indexini bul
 function matchParen(s, open) {
@@ -67,7 +67,8 @@ function grabFn(name) {
   }
   return src.slice(i, j);
 }
-const HELPERS = ['isGiris', 'yesilOncekiToplam', 'hesaplaIcmal', 'tutarToplam', 'cekHareketGeriAl'].map(grabFn).filter(Boolean).join('\n\n');
+const HELPERS = ['isGiris', 'yesilOncekiToplam', 'hesaplaIcmal', 'tutarToplam', 'cekHareketGeriAl',
+                 'yazAcilisHareketi', 'hesapBakiyeHesapla'].map(grabFn).filter(Boolean).join('\n\n');
 
 // Şema — CREATE TABLE içeren TÜM db.run(`...`) bloklarını topla (şema 8 bloğa bölünmüş)
 let SEMA = '';

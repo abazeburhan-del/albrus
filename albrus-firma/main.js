@@ -309,6 +309,7 @@ async function initDb() {
   try { db.run("ALTER TABLE faturalar ADD COLUMN vade TEXT DEFAULT ''"); } catch (_) {}
   try { db.run("ALTER TABLE kasa_hareketleri ADD COLUMN kategori_id INTEGER"); } catch (_) {}
   try { db.run("ALTER TABLE banka_hareketleri ADD COLUMN kategori_id INTEGER"); } catch (_) {}
+  try { db.run("ALTER TABLE banka_hareketleri ADD COLUMN kaynak TEXT DEFAULT ''"); } catch (_) {}
   try { db.run("ALTER TABLE personeller ADD COLUMN proje_id INTEGER"); } catch (_) {}
   try { db.run("ALTER TABLE maas_odemeleri ADD COLUMN donem_bas TEXT DEFAULT ''"); } catch (_) {}
   try { db.run("ALTER TABLE maas_odemeleri ADD COLUMN donem_bit TEXT DEFAULT ''"); } catch (_) {}
@@ -709,7 +710,7 @@ ipcMain.handle('kasa:fis:ekle', (_, d) => {
     const alan = kasa.para_birimi === 'USD' ? 'bakiye_USD' : 'bakiye_IQD';
     const cari = getOne('SELECT * FROM cariler WHERE id = ?', [fis.cari_id]);
     if (cari) {
-      const delta = cariTur === 'alacak' ? fis.tutar : -fis.tutar;
+      const delta = cariTur === 'alacak' ? -fis.tutar : fis.tutar;
       run(`UPDATE cariler SET ${alan} = ? WHERE id = ?`, [cari[alan] + delta, fis.cari_id]);
     }
   }
@@ -745,7 +746,7 @@ ipcMain.handle('kasa:fis:sil', (_, id) => {
     const alan = kasa.para_birimi === 'USD' ? 'bakiye_USD' : 'bakiye_IQD';
     const cari = getOne('SELECT * FROM cariler WHERE id = ?', [fis.cari_id]);
     if (cari) {
-      const cariDelta = isGiris(fis.tur) ? -fis.tutar : fis.tutar;
+      const cariDelta = isGiris(fis.tur) ? fis.tutar : -fis.tutar;
       run(`UPDATE cariler SET ${alan} = ? WHERE id = ?`, [cari[alan] + cariDelta, fis.cari_id]);
     }
     run("DELETE FROM cari_hareketleri WHERE cari_id=? AND tutar=? AND tarih=? AND kaynak='kasa'",
@@ -813,16 +814,69 @@ ipcMain.handle('hesap:transfer', (_, d) => {
 // ════════════════════════════════════════════════════════════
 
 ipcMain.handle('banka:hesaplar', () =>
-  getAll('SELECT * FROM banka_hesaplari ORDER BY para_birimi, banka_adi')
+  getAll(`
+    SELECT b.*,
+           (SELECT CASE WHEN a.tur = 'cikis' THEN -a.tutar ELSE a.tutar END
+              FROM banka_hareketleri a
+             WHERE a.hesap_id = b.id AND a.kaynak = 'acilis' LIMIT 1) AS acilis,
+           (SELECT a.tarih FROM banka_hareketleri a
+             WHERE a.hesap_id = b.id AND a.kaynak = 'acilis' LIMIT 1) AS acilis_tarih
+    FROM banka_hesaplari b
+    ORDER BY b.para_birimi, b.banka_adi
+  `)
 );
 
 ipcMain.handle('banka:hesap:ekle', (_, d) => {
+  const acilis = Number(d.bakiye) || 0;
   const r = insertAndGet('banka_hesaplari',
     'INSERT INTO banka_hesaplari (banka_adi, hesap_no, para_birimi, bakiye) VALUES (?, ?, ?, ?)',
-    [d.banka_adi, d.hesap_no ?? '', d.para_birimi, d.bakiye ?? 0]
+    [d.banka_adi, d.hesap_no ?? '', d.para_birimi, acilis]
   );
+  if (acilis !== 0) yazAcilisHareketi(r.id, acilis, d.acilis_tarih, d.acilis_aciklama);
   saveDb();
-  return r;
+  return getOne('SELECT * FROM banka_hesaplari WHERE id = ?', [r.id]);
+});
+
+// Açılış / devir hareketini yazar. Tutar negatifse çıkış olarak kaydedilir.
+function yazAcilisHareketi(hesap_id, tutar, tarih, aciklama) {
+  run('INSERT INTO banka_hareketleri (hesap_id, tarih, tur, tutar, aciklama, belge_no, kaynak) VALUES (?, ?, ?, ?, ?, ?, ?)',
+    [hesap_id, tarih || new Date().toISOString().split('T')[0],
+     tutar >= 0 ? 'giris' : 'cikis', Math.abs(tutar),
+     aciklama || 'Açılış bakiyesi (önceki yıldan devir)', '', 'acilis']);
+}
+
+// Mevcut bir hesabın açılış bakiyesini kurar veya değiştirir.
+// Eski açılış hareketi silinip yenisi yazılır, bakiye baştan hesaplanır.
+ipcMain.handle('banka:acilis:ayarla', (_, d) => {
+  const hesap = getOne('SELECT * FROM banka_hesaplari WHERE id = ?', [Number(d.hesap_id)]);
+  if (!hesap) throw new Error('Banka hesabı bulunamadı');
+
+  run("DELETE FROM banka_hareketleri WHERE hesap_id = ? AND kaynak = 'acilis'", [hesap.id]);
+  const tutar = Number(d.tutar) || 0;
+  if (tutar !== 0) yazAcilisHareketi(hesap.id, tutar, d.tarih, d.aciklama);
+
+  run('UPDATE banka_hesaplari SET bakiye = ? WHERE id = ?', [hesapBakiyeHesapla(hesap.id), hesap.id]);
+  saveDb();
+  return getOne('SELECT * FROM banka_hesaplari WHERE id = ?', [hesap.id]);
+});
+
+// Hareketlerden bakiyeyi yeniden hesaplar (açılış dahil).
+// Giriş/çıkış ayrımı için fiş ekleme ile aynı isGiris kuralı kullanılır.
+function hesapBakiyeHesapla(hesap_id, tarihOncesi) {
+  const kosul = tarihOncesi ? ' AND tarih < ?' : '';
+  const par   = tarihOncesi ? [hesap_id, tarihOncesi] : [hesap_id];
+  return getAll(`SELECT tur, tutar FROM banka_hareketleri WHERE hesap_id = ?${kosul}`, par)
+    .reduce((t, h) => t + (isGiris(h.tur) ? h.tutar : -h.tutar), 0);
+}
+
+// Belirtilen tarihten ÖNCEKİ bakiye = o dönemin devri.
+// hesap_id verilmezse tüm hesaplar için ayrı ayrı döner.
+ipcMain.handle('banka:devir', (_, d) => {
+  const tarih = d?.tarih;
+  if (!tarih) return d?.hesap_id ? 0 : [];
+  if (d.hesap_id) return hesapBakiyeHesapla(Number(d.hesap_id), tarih);
+  return getAll('SELECT id, banka_adi, para_birimi FROM banka_hesaplari ORDER BY para_birimi, banka_adi')
+    .map(h => ({ ...h, devir: hesapBakiyeHesapla(h.id, tarih) }));
 });
 
 ipcMain.handle('banka:hesap:guncelle', (_, d) => {
@@ -833,8 +887,12 @@ ipcMain.handle('banka:hesap:guncelle', (_, d) => {
 });
 
 ipcMain.handle('banka:hesap:sil', (_, id) => {
-  const hareketSayisi = getOne('SELECT COUNT(*) as n FROM banka_hareketleri WHERE hesap_id = ?', [id]).n;
+  // Açılış/devir hareketi silmeye engel değildir; hesapla birlikte kaldırılır.
+  const hareketSayisi = getOne(
+    "SELECT COUNT(*) as n FROM banka_hareketleri WHERE hesap_id = ? AND COALESCE(kaynak,'') <> 'acilis'",
+    [id]).n;
   if (hareketSayisi > 0) throw new Error('Bu hesapta hareket var, silinemez.');
+  run("DELETE FROM banka_hareketleri WHERE hesap_id = ? AND COALESCE(kaynak,'') = 'acilis'", [id]);
   run('DELETE FROM banka_hesaplari WHERE id = ?', [id]);
   saveDb();
   return true;
@@ -891,7 +949,7 @@ ipcMain.handle('banka:fis:ekle', (_, d) => {
     const alan = hesap.para_birimi === 'USD' ? 'bakiye_USD' : 'bakiye_IQD';
     const cari = getOne('SELECT * FROM cariler WHERE id = ?', [fis.cari_id]);
     if (cari) {
-      const delta = cariTur === 'alacak' ? fis.tutar : -fis.tutar;
+      const delta = cariTur === 'alacak' ? -fis.tutar : fis.tutar;
       run(`UPDATE cariler SET ${alan} = ? WHERE id = ?`, [cari[alan] + delta, fis.cari_id]);
     }
   }
@@ -911,7 +969,7 @@ ipcMain.handle('banka:fis:sil', (_, id) => {
     const alan = hesap.para_birimi === 'USD' ? 'bakiye_USD' : 'bakiye_IQD';
     const cari = getOne('SELECT * FROM cariler WHERE id = ?', [fis.cari_id]);
     if (cari) {
-      const cariDelta = isGiris(fis.tur) ? -fis.tutar : fis.tutar;
+      const cariDelta = isGiris(fis.tur) ? fis.tutar : -fis.tutar;
       run(`UPDATE cariler SET ${alan} = ? WHERE id = ?`, [cari[alan] + cariDelta, fis.cari_id]);
     }
     run("DELETE FROM cari_hareketleri WHERE cari_id=? AND tutar=? AND tarih=? AND kaynak='banka'",
@@ -933,6 +991,63 @@ ipcMain.handle('banka:fis:sil', (_, id) => {
   run('DELETE FROM banka_hareketleri WHERE id = ?', [id]);
   saveDb();
   return true;
+});
+
+ipcMain.handle('banka:fis:guncelle', (_, d) => {
+  const id = Number(d.id);
+  const eski = getOne('SELECT * FROM banka_hareketleri WHERE id = ?', [id]);
+  if (!eski) throw new Error('Hareket bulunamadı.');
+  if (eski.kaynak === 'acilis') throw new Error('Açılış/devir hareketi buradan düzenlenemez — Hesabı Düzenle ekranını kullanın.');
+  if (eski.belge_no && /^MAA-/.test(eski.belge_no)) throw new Error('Maaş ödemesine bağlı hareket buradan düzenlenemez.');
+  if (!d.tutar || d.tutar <= 0) throw new Error('Tutar sıfırdan büyük olmalıdır');
+
+  // 1) Eski etkiyi geri al (banka bakiyesi + cari)
+  const eskiHesap = getOne('SELECT * FROM banka_hesaplari WHERE id = ?', [eski.hesap_id]);
+  if (eskiHesap) {
+    const geri = isGiris(eski.tur) ? -eski.tutar : eski.tutar;
+    run('UPDATE banka_hesaplari SET bakiye = ? WHERE id = ?', [eskiHesap.bakiye + geri, eskiHesap.id]);
+    if (eski.cari_id) {
+      const alan = eskiHesap.para_birimi === 'USD' ? 'bakiye_USD' : 'bakiye_IQD';
+      const cari = getOne('SELECT * FROM cariler WHERE id = ?', [eski.cari_id]);
+      // cari geri alma, banka bakiyesinin tersidir (alacak -tutar işlemişti → +tutar geri)
+      if (cari) run(`UPDATE cariler SET ${alan} = ? WHERE id = ?`, [cari[alan] - geri, eski.cari_id]);
+      run("DELETE FROM cari_hareketleri WHERE cari_id=? AND tutar=? AND tarih=? AND kaynak='banka'",
+        [eski.cari_id, eski.tutar, eski.tarih]);
+    }
+  }
+
+  // 2) Satırı güncelle
+  const hesap_id = Number(d.hesap_id ?? eski.hesap_id);
+  const tarih    = d.tarih ?? eski.tarih;
+  const tur      = d.tur ?? eski.tur;
+  const tutar    = Number(d.tutar);
+  const aciklama = d.aciklama ?? '';
+  const belge_no = d.belge_no ?? '';
+  const cari_id  = d.cari_id ? Number(d.cari_id) : null;
+  const proje_id = d.proje_id ? Number(d.proje_id) : null;
+  const ortak_id = d.ortak_id ? Number(d.ortak_id) : null;
+  const kategori_id = d.kategori_id ? Number(d.kategori_id) : null;
+  run('UPDATE banka_hareketleri SET hesap_id=?, tarih=?, tur=?, tutar=?, aciklama=?, belge_no=?, cari_id=?, proje_id=?, ortak_id=?, kategori_id=? WHERE id=?',
+    [hesap_id, tarih, tur, tutar, aciklama, belge_no, cari_id, proje_id, ortak_id, kategori_id, id]);
+
+  // 3) Yeni etkiyi uygula
+  const yh = getOne('SELECT * FROM banka_hesaplari WHERE id = ?', [hesap_id]);
+  if (!yh) throw new Error('Banka hesabı bulunamadı');
+  run('UPDATE banka_hesaplari SET bakiye = ? WHERE id = ?', [yh.bakiye + (isGiris(tur) ? tutar : -tutar), yh.id]);
+  if (cari_id) {
+    const cariTur = isGiris(tur) ? 'alacak' : 'borc';
+    run('INSERT INTO cari_hareketleri (cari_id, tarih, tur, tutar, para_birimi, aciklama, belge_no, kaynak) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+      [cari_id, tarih, cariTur, tutar, yh.para_birimi, aciklama, belge_no, 'banka']);
+    const alan = yh.para_birimi === 'USD' ? 'bakiye_USD' : 'bakiye_IQD';
+    const cari = getOne('SELECT * FROM cariler WHERE id = ?', [cari_id]);
+    if (cari) {
+      const delta = cariTur === 'alacak' ? -tutar : tutar;
+      run(`UPDATE cariler SET ${alan} = ? WHERE id = ?`, [cari[alan] + delta, cari_id]);
+    }
+  }
+
+  saveDb();
+  return getOne('SELECT * FROM banka_hareketleri WHERE id = ?', [id]);
 });
 
 // ════════════════════════════════════════════════════════════
@@ -1949,6 +2064,32 @@ ipcMain.handle('fatura:tahsilat', (_, d) => {
 });
 
 // ════════════════════════════════════════════════════════════
+// ÇEVİRİ (TR → EN) — çevrimiçi yedek (MyMemory, ücretsiz, anahtarsız)
+// ════════════════════════════════════════════════════════════
+ipcMain.handle('ceviri:online', async (_, text) => {
+  const q = String(text || '').trim();
+  if (!q) return '';
+  const https = require('https');
+  const url = `https://api.mymemory.translated.net/get?q=${encodeURIComponent(q)}&langpair=tr|en`;
+  return await new Promise((resolve, reject) => {
+    const req = https.get(url, (res) => {
+      let data = '';
+      res.on('data', c => (data += c));
+      res.on('end', () => {
+        try {
+          const j = JSON.parse(data);
+          const t = j && j.responseData && j.responseData.translatedText;
+          if (t && !/MYMEMORY WARNING|QUERY LENGTH LIMIT/i.test(t)) resolve(String(t));
+          else reject(new Error('Çeviri alınamadı'));
+        } catch (e) { reject(e); }
+      });
+    });
+    req.on('error', reject);
+    req.setTimeout(8000, () => { req.destroy(new Error('Zaman aşımı')); });
+  });
+});
+
+// ════════════════════════════════════════════════════════════
 // PDF PRINT
 // ════════════════════════════════════════════════════════════
 
@@ -1965,7 +2106,7 @@ ipcMain.handle('print:pdf', async (_, arg) => {
 
   const fullHtml = `<!DOCTYPE html><html><head><meta charset="UTF-8">
     <style>
-      body { font-family: 'Segoe UI', Tahoma, sans-serif; margin: 0; padding: 0; background: #fff; color: #000; }
+      body { font-family: 'Times New Roman', Times, serif; margin: 0; padding: 0; background: #fff; color: #000; }
       * { box-sizing: border-box; }
     </style>
   </head><body>${htmlContent}</body></html>`;
