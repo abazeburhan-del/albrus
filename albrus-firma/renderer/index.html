@@ -876,7 +876,7 @@
       </div>
     </div>
     <div class="fg"><label>Belge No</label><input type="text" id="f-belge" placeholder="Makbuz, fatura no…"></div>
-    <div class="fg"><label>Açıklama</label><textarea id="f-aciklama" rows="2" placeholder="Kısa not…"></textarea></div>
+    <div class="fg"><label>Açıklama <button type="button" class="btn-link btn-sm" style="margin-left:6px;font-weight:400" onclick="cevirInput('f-aciklama')" title="İngilizceye çevir (F9)">🌐 TR→EN</button></label><textarea id="f-aciklama" rows="2" placeholder="Kısa not…"></textarea></div>
     <div class="modal-actions">
       <button class="btn btn-ghost" onclick="closeModal('m-fis')">İptal</button>
       <button class="btn btn-primary" onclick="saveFis()">Kaydet</button>
@@ -963,7 +963,7 @@
       <input type="text" id="bf-komisyon" placeholder="0" inputmode="numeric" oninput="onTutarInput(this)" autocomplete="off">
     </div>
     <div class="fg"><label>Belge No / Havale No</label><input type="text" id="bf-belge" placeholder="Dekont, havale no…"></div>
-    <div class="fg"><label>Açıklama / Ne İçin</label><textarea id="bf-aciklama" rows="2" placeholder="Ödeme nedeni, proje adı…"></textarea></div>
+    <div class="fg"><label>Açıklama / Ne İçin <button type="button" class="btn-link btn-sm" style="margin-left:6px;font-weight:400" onclick="cevirInput('bf-aciklama')" title="İngilizceye çevir (F9)">🌐 TR→EN</button></label><textarea id="bf-aciklama" rows="2" placeholder="Ödeme nedeni, proje adı…"></textarea></div>
     <div class="modal-actions">
       <button class="btn btn-ghost" onclick="closeModal('m-banka-fis')">İptal</button>
       <button class="btn btn-primary" onclick="saveBankaFis()">Kaydet</button>
@@ -3133,6 +3133,7 @@ function clearBankaFiltre() {
 }
 
 let _bankaFisEditId = null;
+let _bankaKomisyonEditId = null;
 async function openBankaFis(fis = null) {
   if (!S.secilenBanka) return;
   _bankaFisEditId = fis ? fis.id : null;
@@ -3145,7 +3146,14 @@ async function openBankaFis(fis = null) {
   document.getElementById('bf-tur').value = fis ? fis.tur : 'gelen-havale';
   document.getElementById('bf-komisyon').value = '';
   onBankaFisTurChange(document.getElementById('bf-tur'));
-  if (fis) { const kw = document.getElementById('bf-komisyon-wrap'); if (kw) kw.style.display = 'none'; }
+  _bankaKomisyonEditId = null;
+  if (fis && fis.tur === 'gelen-havale') {
+    // Bu havaleye bağlı komisyon satırını bul (aynı hesap + aynı belge no) ve düzenlemede göster
+    const kom = (_bankaHareketlerList || []).find(x =>
+      x.tur === 'banka-komisyon' && x.hesap_id === fis.hesap_id && x.id !== fis.id &&
+      ((fis.belge_no && (x.belge_no || '') === fis.belge_no) || (!fis.belge_no && x.tarih === fis.tarih)));
+    if (kom) { _bankaKomisyonEditId = kom.id; document.getElementById('bf-komisyon').value = fmtTutar(kom.tutar); }
+  }
 
   const [cariler, ortaklar] = await Promise.all([
     inv('cariler:getir'),
@@ -3202,7 +3210,21 @@ async function saveBankaFis() {
   try {
     if (_bankaFisEditId) {
       await inv('banka:fis:guncelle', { ...data, id: _bankaFisEditId });
+      // Gelen havaleye bağlı banka komisyonunu senkronla (ekle / güncelle / sil)
+      const komisyon = (data.tur === 'gelen-havale') ? parseTutar('bf-komisyon') : 0;
+      const komBilgi = {
+        hesap_id: S.secilenBanka.id, tarih: data.tarih, tur: 'banka-komisyon',
+        tutar: komisyon, belge_no: data.belge_no,
+        aciklama: 'Banka Komisyonu — ' + (data.aciklama || 'Gelen Havale'), cari_id: null
+      };
+      if (_bankaKomisyonEditId) {
+        if (komisyon > 0) await inv('banka:fis:guncelle', { ...komBilgi, id: _bankaKomisyonEditId });
+        else await inv('banka:fis:sil', _bankaKomisyonEditId);
+      } else if (komisyon > 0) {
+        await inv('banka:fis:ekle', komBilgi);
+      }
       _bankaFisEditId = null;
+      _bankaKomisyonEditId = null;
       closeModal('m-banka-fis');
       loadBanka();
       return;
