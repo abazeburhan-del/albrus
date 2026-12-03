@@ -19,3 +19,7 @@ cloudflared.exe
 whatsapp-bot/oturum/
 whatsapp-bot/bot-ayar.json
 whatsapp-bot/bot.kilit
+
+# Sunucu HMAC gizli anahtarı
+albrus-sunucu/.sunucu-gizli
+albrus-sunucu/data.db

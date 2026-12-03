@@ -17,8 +17,18 @@ const SECRET = process.env.ALBRUS_SECRET || 'albrus-degistir-bu-sirri-uretimde';
 // DB_PATH env ile kalıcı diske yönlendirilebilir (Render persistent disk)
 const DB_PATH = process.env.DB_PATH || path.join(__dirname, 'data.db');
 
-let SQL, db, H;
-function saveDb() { fs.writeFileSync(DB_PATH, Buffer.from(db.export())); }
+let SQL, db, H, dbMtime = 0;
+function saveDb() {
+  fs.writeFileSync(DB_PATH, Buffer.from(db.export()));
+  try { dbMtime = fs.statSync(DB_PATH).mtimeMs; } catch (_) {}
+}
+// Masaüstü uygulaması DB dosyasını dışarıdan değiştirdiyse belleğe tazele (telefon canlı veri görsün)
+function reloadIfChanged() {
+  try {
+    const m = fs.statSync(DB_PATH).mtimeMs;
+    if (m && m !== dbMtime) { db = new SQL.Database(fs.readFileSync(DB_PATH)); dbMtime = m; }
+  } catch (_) {}
+}
 function run(sql, params = []) { db.run(sql, params); }
 function getAll(sql, params = []) {
   const st = db.prepare(sql); st.bind(params); const rows = [];
@@ -114,6 +124,7 @@ function statik(res, yol) {
 
 const server = http.createServer(async (req, res) => {
   if (req.method === 'OPTIONS') return json(res, 200, {});
+  reloadIfChanged();   // masaüstünün yazdığı en güncel veriyi yansıt
   const url = new URL(req.url, 'http://x');
   const yol = url.pathname;
   try {
