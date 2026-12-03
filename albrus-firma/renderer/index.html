@@ -2737,7 +2737,8 @@ async function bankaRaporPdf() {
   const bit = document.getElementById('br-bit').value.trim();
   const hVal = document.getElementById('br-hesap').value;
   const hesap_id = hVal ? Number(hVal) : null;
-  const isGiris = t => t === 'giris';
+  // Yön için global isGiris kullanılır: gelen-havale/tahsilat = giriş, giden-havale/komisyon = çıkış
+  // (banka bakiyesi ve ekstre de aynı mantığı kullanıyor — tutarlı olsun diye)
   const hareketler = await inv('banka:rapor', { bas, bit, hesap_id });
   if (!hareketler.length) { alert('Seçili tarih aralığında hareket bulunamadı.'); return; }
 
