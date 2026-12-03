@@ -116,7 +116,17 @@ function hesapBakiyeHesapla(hesap_id, tarihOncesi) {
   return true;
 };
   H["sonraki:fis:no"] = () => {
-  const row = getOne('SELECT MAX(id) as max FROM kasa_hareketleri');
+  // Fiş no, hem kasa hem banka tablosundaki 'F-XXXX' numaralarinin en buyugunden
+  // uretilir (ortak, surekli sira). Boylece banka fisleri de artar.
+  const row = getOne(`
+    SELECT MAX(n) as max FROM (
+      SELECT CAST(REPLACE(belge_no, 'F-', '') AS INTEGER) AS n
+        FROM kasa_hareketleri  WHERE belge_no LIKE 'F-%'
+      UNION ALL
+      SELECT CAST(REPLACE(belge_no, 'F-', '') AS INTEGER) AS n
+        FROM banka_hareketleri WHERE belge_no LIKE 'F-%'
+    )
+  `);
   const next = (row?.max ?? 0) + 1;
   return 'F-' + String(next).padStart(4, '0');
 };
